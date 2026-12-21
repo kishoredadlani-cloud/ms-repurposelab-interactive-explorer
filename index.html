@@ -1450,7 +1450,10 @@ function ExplorerView({ drugs, filters, setFilters, onOpen, shortlist, toggleSho
 
   return (
     <div>
-      <Card className="mb-5 p-4">
+      <Card className="mb-5 border-yellow-300 bg-yellow-50 p-4 dark:border-yellow-500/30 dark:bg-yellow-500/[0.09]">
+        <div className="mb-3 flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wide text-yellow-800 dark:text-yellow-500">
+          <Icon name="filter" size={12} />Find a candidate — search and filter the catalog
+        </div>
         <div className="mb-3 flex flex-col gap-3 md:flex-row md:items-center">
           <div className="relative flex-1">
             <Icon name="search" size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
@@ -1464,7 +1467,7 @@ function ExplorerView({ drugs, filters, setFilters, onOpen, shortlist, toggleSho
             )}
           </div>
           <div className="flex items-center gap-2">
-            <label className="text-xs font-medium text-slate-500 dark:text-slate-400">Sort</label>
+            <label className="text-xs font-bold text-yellow-900 dark:text-yellow-500/90">Sort</label>
             <select value={filters.sort} onChange={e => set("sort", e.target.value)}
               className="rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950">
               <option value="score">Evidence score</option>
@@ -1475,7 +1478,7 @@ function ExplorerView({ drugs, filters, setFilters, onOpen, shortlist, toggleSho
 
         <div className="grid gap-3 md:grid-cols-3">
           <div>
-            <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wide text-slate-400">MS target symptom / goal</label>
+            <label className="mb-1 block text-[11px] font-bold uppercase tracking-wide text-yellow-900 dark:text-yellow-500/90">MS target symptom / goal</label>
             <select value={filters.domain} onChange={e => set("domain", e.target.value)}
               className="w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950">
               <option value="all">All MS targets</option>
@@ -1483,7 +1486,7 @@ function ExplorerView({ drugs, filters, setFilters, onOpen, shortlist, toggleSho
             </select>
           </div>
           <div>
-            <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wide text-slate-400">Original approved class</label>
+            <label className="mb-1 block text-[11px] font-bold uppercase tracking-wide text-yellow-900 dark:text-yellow-500/90">Original approved class</label>
             <select value={filters.cls} onChange={e => set("cls", e.target.value)}
               className="w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950">
               <option value="all">All original classes</option>
@@ -1491,7 +1494,7 @@ function ExplorerView({ drugs, filters, setFilters, onOpen, shortlist, toggleSho
             </select>
           </div>
           <div>
-            <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wide text-slate-400">Evidence tier</label>
+            <label className="mb-1 block text-[11px] font-bold uppercase tracking-wide text-yellow-900 dark:text-yellow-500/90">Evidence tier</label>
             <select value={filters.tier} onChange={e => set("tier", e.target.value)}
               className="w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950">
               <option value="all">All evidence tiers</option>
@@ -1501,8 +1504,8 @@ function ExplorerView({ drugs, filters, setFilters, onOpen, shortlist, toggleSho
         </div>
 
         <div className="mt-3 flex items-center justify-between">
-          <p className="text-xs text-slate-500 dark:text-slate-400">
-            <span className="font-semibold text-slate-700 dark:text-slate-200">{filtered.length}</span> of {drugs.length} candidates
+          <p className="text-xs font-bold text-yellow-900 dark:text-yellow-500/90">
+            <span className="text-yellow-950 dark:text-yellow-400">{filtered.length}</span> of {drugs.length} candidates
             {activeCount > 0 && <span> · {activeCount} filter{activeCount > 1 ? "s" : ""} active</span>}
             <span className="hidden md:inline"> · DINs become searchable once a drug's deep dive has run its Health Canada lookup
               ({Object.keys(dinIndex).length} cached)</span>
