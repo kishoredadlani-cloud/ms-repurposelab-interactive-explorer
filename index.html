@@ -2314,11 +2314,11 @@ function BriefView({ drugs, shortlist, toggleShortlist, symptoms, setSymptoms, n
    ============================================================ */
 function Disclaimer({ collapsed, setCollapsed }) {
   return (
-    <div className="no-print border-b border-amber-200 bg-amber-50 dark:border-amber-500/30 dark:bg-amber-500/10">
+    <div className="no-print border-b border-rose-200 border-l-4 border-l-rose-600 bg-rose-50 dark:border-rose-500/30 dark:border-l-rose-500 dark:bg-rose-500/10">
       <div className="mx-auto max-w-[1500px] px-4 py-2">
         <div className="flex items-start gap-2">
-          <Icon name="triangle-alert" size={15} className="mt-0.5 shrink-0 text-amber-600 dark:text-amber-400" />
-          <div className="min-w-0 flex-1 text-[12px] leading-relaxed text-amber-900 dark:text-amber-200">
+          <Icon name="triangle-alert" size={15} className="mt-0.5 shrink-0 text-rose-600 dark:text-rose-400" />
+          <div className="min-w-0 flex-1 text-[12px] leading-relaxed text-rose-900 dark:text-rose-200">
             <span className="font-bold">Academic &amp; medical research disclaimer. </span>
             {collapsed ? (
               <span>Educational aggregation of public research — not medical advice.</span>
@@ -2334,7 +2334,7 @@ function Disclaimer({ collapsed, setCollapsed }) {
             )}
           </div>
           <button onClick={() => setCollapsed(!collapsed)}
-            className="shrink-0 rounded px-1.5 py-0.5 text-[11px] font-semibold text-amber-700 hover:bg-amber-100 dark:text-amber-300 dark:hover:bg-amber-500/20">
+            className="shrink-0 rounded px-1.5 py-0.5 text-[11px] font-semibold text-rose-700 hover:bg-rose-100 dark:text-rose-300 dark:hover:bg-rose-500/20">
             {collapsed ? "Read in full" : "Collapse"}
           </button>
         </div>
