@@ -1,0 +1,2481 @@
+<!DOCTYPE html>
+<html lang="en" class="">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>MS RepurposeLab — Off-Label &amp; Repurposed Medicine Explorer</title>
+<meta name="claude:search" content="An educational explorer for drug repurposing in multiple sclerosis: sixteen medicines approved for other conditions, from antihistamines to diabetes drugs and statins, investigated for myelin repair, neuroprotection, fatigue, nerve pain and spasticity. Filter candidates by MS target and evidence tier, open a deep dive with mechanism diagrams and a safety matrix, compare four side by side, score them on a four-domain framework plotted on a 2x2 chart, and build a brief to discuss with a neurologist. Calm clinical styling with dark mode. An off-label medicine database." />
+<script src="https://cdn.tailwindcss.com"></script>
+<script>
+  tailwind.config = { darkMode: 'class' };
+</script>
+<script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+<script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+<script src="https://unpkg.com/@babel/standalone@7/babel.min.js"></script>
+<script src="https://unpkg.com/lucide@latest/dist/umd/lucide.js"></script>
+<style>
+  html, body, #root { height: 100%; }
+  body { -webkit-font-smoothing: antialiased; }
+  .scrollbar-thin::-webkit-scrollbar { width: 8px; height: 8px; }
+  .scrollbar-thin::-webkit-scrollbar-thumb { background: rgba(100,116,139,.45); border-radius: 99px; }
+  .scrollbar-thin::-webkit-scrollbar-track { background: transparent; }
+  input[type=range] { -webkit-appearance: none; appearance: none; background: transparent; }
+  input[type=range]::-webkit-slider-runnable-track { height: 6px; border-radius: 99px; background: currentColor; opacity:.25; }
+  input[type=range]::-webkit-slider-thumb { -webkit-appearance:none; appearance:none; margin-top:-7px; height:20px; width:20px; border-radius:99px; background:#4f46e5; border:2px solid #fff; box-shadow:0 1px 4px rgba(0,0,0,.3); cursor:pointer; }
+  input[type=range]::-moz-range-track { height:6px; border-radius:99px; background: currentColor; opacity:.25; }
+  input[type=range]::-moz-range-thumb { height:18px; width:18px; border:2px solid #fff; border-radius:99px; background:#4f46e5; cursor:pointer; }
+  @media print {
+    @page { margin: 14mm; }
+    body { background: #fff !important; color: #000 !important; }
+    .no-print { display: none !important; }
+    .print-only { display: block !important; }
+    main, main > div, main .grid { display: block !important; max-width: none !important; padding: 0 !important; margin: 0 !important; }
+    .print-area { position: static !important; overflow: visible !important; box-shadow: none !important; border: none !important;
+                  width: 100% !important; padding: 0 !important; background: #fff !important; }
+    .print-break { break-inside: avoid; page-break-inside: avoid; }
+    a[href]:after { content: "" }
+  }
+  .print-only { display: none; }
+</style>
+</head>
+<body class="bg-slate-50 text-slate-800 dark:bg-slate-950 dark:text-slate-200">
+<div id="root"></div>
+
+<script type="text/babel" data-presets="react">
+const { useState, useEffect, useMemo, useRef, useCallback } = React;
+
+/* ============================================================
+   ICONS (Lucide UMD -> React wrapper, with safe fallback)
+   ============================================================ */
+function Icon({ name, size = 16, className = "", strokeWidth = 2 }) {
+  const lib = (typeof window !== "undefined" && window.lucide && (window.lucide.icons || window.lucide)) || {};
+  const pascal = name.split("-").map(s => s.charAt(0).toUpperCase() + s.slice(1)).join("");
+  let node = lib[pascal] || lib[name];
+  if (node && node.default) node = node.default;
+  let children = null;
+  if (Array.isArray(node)) {
+    // lucide icon node format: [tag, attrs, children] OR [[tag, attrs], ...]
+    if (Array.isArray(node[0])) children = node;
+    else if (typeof node[0] === "string" && node[2]) children = node[2];
+  } else if (node && Array.isArray(node.children)) {
+    children = node.children;
+  }
+  const els = (children || []).map((c, i) => {
+    const tag = Array.isArray(c) ? c[0] : c.tag;
+    const attrs = Array.isArray(c) ? (c[1] || {}) : (c.attrs || {});
+    const props = { key: i };
+    Object.keys(attrs).forEach(k => {
+      const camel = k.replace(/-([a-z])/g, (m, p) => p.toUpperCase());
+      props[camel === "class" ? "className" : camel] = attrs[k];
+    });
+    return React.createElement(tag, props);
+  });
+  return (
+    <svg xmlns="http://www.w3.org/2000/svg" width={size} height={size} viewBox="0 0 24 24"
+      fill="none" stroke="currentColor" strokeWidth={strokeWidth} strokeLinecap="round"
+      strokeLinejoin="round" className={"inline-block shrink-0 " + className} aria-hidden="true">
+      {els.length ? els : <circle cx="12" cy="12" r="9" />}
+    </svg>
+  );
+}
+
+/* ============================================================
+   CONSTANTS
+   ============================================================ */
+const DOMAINS = [
+  { key: "Remyelination", label: "Remyelination & Myelin Repair", color: "violet", icon: "git-branch" },
+  { key: "Neuroprotection", label: "Neuroprotection & Progression", color: "emerald", icon: "shield" },
+  { key: "Fatigue", label: "Fatigue", color: "amber", icon: "battery-low" },
+  { key: "Cognition", label: "Cognitive Processing", color: "sky", icon: "brain" },
+  { key: "Nerve Pain", label: "Nerve Pain & Pseudobulbar Affect", color: "rose", icon: "zap" },
+  { key: "Spasticity", label: "Spasticity & Mobility", color: "teal", icon: "activity" },
+];
+
+const TIERS = [
+  "Phase III / Approved Off-Label",
+  "Phase II Clinical Trial",
+  "Preclinical / Early Study",
+  "Discontinued / Safety Flag",
+];
+
+const TIER_STYLE = {
+  "Phase III / Approved Off-Label": "bg-emerald-100 text-emerald-800 ring-emerald-600/20 dark:bg-emerald-500/10 dark:text-emerald-300 dark:ring-emerald-400/30",
+  "Phase II Clinical Trial": "bg-indigo-100 text-indigo-800 ring-indigo-600/20 dark:bg-indigo-500/10 dark:text-indigo-300 dark:ring-indigo-400/30",
+  "Preclinical / Early Study": "bg-slate-100 text-slate-700 ring-slate-500/20 dark:bg-slate-500/10 dark:text-slate-300 dark:ring-slate-400/30",
+  "Discontinued / Safety Flag": "bg-rose-100 text-rose-800 ring-rose-600/20 dark:bg-rose-500/10 dark:text-rose-300 dark:ring-rose-400/30",
+};
+
+const BBB_STYLE = {
+  High: "bg-violet-100 text-violet-800 ring-violet-600/20 dark:bg-violet-500/10 dark:text-violet-300 dark:ring-violet-400/30",
+  Moderate: "bg-sky-100 text-sky-800 ring-sky-600/20 dark:bg-sky-500/10 dark:text-sky-300 dark:ring-sky-400/30",
+  Low: "bg-stone-100 text-stone-700 ring-stone-500/20 dark:bg-stone-500/10 dark:text-stone-300 dark:ring-stone-400/30",
+};
+
+const DOMAIN_CHIP = {
+  Remyelination: "bg-violet-50 text-violet-700 ring-violet-600/20 dark:bg-violet-500/10 dark:text-violet-300 dark:ring-violet-400/30",
+  Neuroprotection: "bg-emerald-50 text-emerald-700 ring-emerald-600/20 dark:bg-emerald-500/10 dark:text-emerald-300 dark:ring-emerald-400/30",
+  Fatigue: "bg-amber-50 text-amber-700 ring-amber-600/20 dark:bg-amber-500/10 dark:text-amber-300 dark:ring-amber-400/30",
+  Cognition: "bg-sky-50 text-sky-700 ring-sky-600/20 dark:bg-sky-500/10 dark:text-sky-300 dark:ring-sky-400/30",
+  "Nerve Pain": "bg-rose-50 text-rose-700 ring-rose-600/20 dark:bg-rose-500/10 dark:text-rose-300 dark:ring-rose-400/30",
+  Spasticity: "bg-teal-50 text-teal-700 ring-teal-600/20 dark:bg-teal-500/10 dark:text-teal-300 dark:ring-teal-400/30",
+};
+
+/* ============================================================
+   SEEDED CATALOG
+   NOTE: every record is an educational summary of *published*
+   research. NCT identifiers are seeded references and are
+   re-verified by the live ClinicalTrials.gov lookup in the
+   Deep-Dive view. Canadian marketing status is a reference
+   value to be confirmed against the live Health Canada DPD
+   lookup — DINs are never invented here.
+   ============================================================ */
+const CATALOG = [
+  {
+    id: "clemastine",
+    generic: "Clemastine fumarate",
+    brands: ["Tavist", "Dayhist"],
+    originalClass: "First-generation antihistamine (H1 antagonist / antimuscarinic)",
+    originalIndication: "Allergic rhinitis, urticaria, hay fever — available over the counter in many markets.",
+    originalMechanism:
+      "Blocks peripheral histamine H1 receptors to suppress the vascular and mucosal effects of histamine released during an allergic response. Sedation is an off-target CNS consequence of H1 and muscarinic blockade.",
+    msBenefit: "Myelin repair — shortened visual evoked potential latency in chronic optic neuropathy",
+    msMechanism:
+      "Antimuscarinic (M1/M3) activity on oligodendrocyte precursor cells releases a brake on their differentiation into mature, myelinating oligodendrocytes. In the ReBUILD crossover trial this translated into faster optic-nerve conduction — the first human signal that a drug can measurably repair myelin rather than only suppress inflammation.",
+    domains: ["Remyelination"],
+    tier: "Phase II Clinical Trial",
+    phase: "Phase II (crossover, completed)",
+    sampleSize: 50,
+    bbb: "High",
+    safetyScore: 72,
+    route: "Oral tablet (b.i.d.)",
+    canada: "Marketed in Canada (antihistamine) — confirm DIN via DPD lookup",
+    dpdQuery: "clemastine",
+    fdaQuery: "clemastine",
+    trialIntervention: "clemastine",
+    diagram: "remyelination",
+    trials: [
+      { nct: "NCT02040298", title: "ReBUILD — Clemastine fumarate for chronic demyelinating optic neuropathy", phase: "Phase II", status: "Completed" },
+      { nct: "NCT03778047", title: "Clemastine + mesenchymal stem cell / regenerative combination studies", phase: "Phase II", status: "See live lookup" },
+    ],
+    dosing:
+      "ReBUILD used 5.36 mg twice daily (a markedly higher dose than the OTC allergy dose). Sedation is dose-limiting and nearly universal at this exposure.",
+    interactions: [
+      "Additive CNS depression with baclofen, tizanidine, gabapentin, benzodiazepines, opioids and alcohol",
+      "Additive anticholinergic load with oxybutynin/tolterodine (very common in MS bladder care) — risk of urinary retention, constipation, confusion",
+      "Caution with other sedating antihistamines and tricyclics",
+    ],
+    tolerability: [
+      "Sedation and fatigue — paradoxical in a population already fatigued",
+      "Dry mouth, blurred vision, constipation",
+      "Urinary retention risk in neurogenic bladder",
+      "Exploratory signal of increased disability measures in the progressive-MS arm of one trial — unresolved",
+    ],
+    evidenceNote:
+      "The strongest human remyelination signal to date, but on a surrogate electrophysiological endpoint (VEP latency), not on disability. No Phase III.",
+  },
+  {
+    id: "metformin",
+    generic: "Metformin hydrochloride",
+    brands: ["Glucophage", "Glumetza"],
+    originalClass: "Biguanide oral antihyperglycaemic",
+    originalIndication: "Type 2 diabetes mellitus — first-line glucose-lowering therapy; also polycystic ovary syndrome off-label.",
+    originalMechanism:
+      "Reduces hepatic gluconeogenesis and improves peripheral insulin sensitivity, largely through AMP-activated protein kinase (AMPK) activation and inhibition of mitochondrial complex I / glycerophosphate dehydrogenase.",
+    msBenefit: "Rejuvenates aged oligodendrocyte precursor cells; metabolic neuroprotection",
+    msMechanism:
+      "The same AMPK activation that lowers glucose appears to restore the differentiation competence of *aged* oligodendrocyte precursor cells, which is thought to be a core reason remyelination fails in progressive MS. Rodent work showed metformin makes old OPCs behave like young ones and restores their response to pro-myelinating signals; it also dampens pro-inflammatory microglial metabolism.",
+    domains: ["Remyelination", "Neuroprotection"],
+    tier: "Phase II Clinical Trial",
+    phase: "Phase II (recruiting / ongoing)",
+    sampleSize: 120,
+    bbb: "Moderate",
+    safetyScore: 86,
+    route: "Oral tablet (immediate or extended release)",
+    canada: "Marketed in Canada (multiple generics) — confirm DIN via DPD lookup",
+    dpdQuery: "metformin",
+    fdaQuery: "metformin",
+    trialIntervention: "metformin",
+    diagram: "metabolic",
+    trials: [
+      { nct: "NCT05893225", title: "MACSiMiSE-BRAIN — Metformin add-on in progressive MS", phase: "Phase II", status: "See live lookup" },
+      { nct: "NCT05298670", title: "Metformin for remyelination in MS (academic Phase II programme)", phase: "Phase II", status: "See live lookup" },
+    ],
+    dosing:
+      "Trials generally titrate to standard diabetes doses (e.g. 500 mg titrated toward 1,000–2,000 mg/day) to limit GI effects. Renal function dictates maximum dose.",
+    interactions: [
+      "Iodinated contrast for MRI with contrast — hold around the scan per local renal protocol; relevant because MS monitoring is MRI-heavy",
+      "Additive lactic acidosis risk with significant renal impairment, dehydration, or heavy alcohol use",
+      "Caution with carbonic anhydrase inhibitors (topiramate, acetazolamide)",
+    ],
+    tolerability: [
+      "GI upset, diarrhoea, metallic taste (usually early and dose-related)",
+      "Long-term vitamin B12 depletion — important given B12 deficiency mimics MS symptoms",
+      "Rare lactic acidosis",
+      "Hypoglycaemia uncommon as monotherapy in non-diabetics",
+    ],
+    evidenceNote:
+      "Strong, mechanistically specific preclinical rationale for the ageing-OPC problem plus an excellent safety record; human efficacy data in MS are still pending.",
+  },
+  {
+    id: "bexarotene",
+    generic: "Bexarotene",
+    brands: ["Targretin"],
+    originalClass: "Retinoid X receptor (RXR) agonist — oncology",
+    originalIndication: "Cutaneous T-cell lymphoma refractory to at least one prior systemic therapy.",
+    originalMechanism:
+      "Selectively activates retinoid X receptors, altering transcription of genes that control cell differentiation and proliferation in malignant T cells.",
+    msBenefit: "Pro-myelinating transcriptional signal — but outweighed by toxicity",
+    msMechanism:
+      "RXR-gamma was identified as a transcriptional driver of oligodendrocyte differentiation in demyelinated lesions. In the CCMR One trial bexarotene produced a measurable remyelination signal on MRI/electrophysiology, confirming the target is real — yet the drug could not be tolerated at the doses required.",
+    domains: ["Remyelination"],
+    tier: "Discontinued / Safety Flag",
+    phase: "Phase IIa (completed — not taken forward)",
+    sampleSize: 52,
+    bbb: "Moderate",
+    safetyScore: 24,
+    route: "Oral capsule",
+    canada: "Oncology product — availability limited; confirm via DPD lookup",
+    dpdQuery: "bexarotene",
+    fdaQuery: "bexarotene",
+    trialIntervention: "bexarotene",
+    diagram: "remyelination",
+    trials: [
+      { nct: "NCT03018872", title: "CCMR One — Bexarotene for remyelination in relapsing MS", phase: "Phase IIa", status: "Completed" },
+    ],
+    dosing:
+      "Oncology dosing (around 300 mg/m²/day) was reduced in the MS trial and still produced unacceptable toxicity. Included here as an instructive negative example, not as a candidate.",
+    interactions: [
+      "Potent effects on lipid metabolism — compounds with statins, fibrates",
+      "Gemfibrozil raises bexarotene concentrations (contraindicated combination)",
+      "Thyroid hormone axis suppression interacts with levothyroxine requirements",
+    ],
+    tolerability: [
+      "Severe central hypothyroidism",
+      "Marked hypertriglyceridaemia with pancreatitis risk",
+      "Teratogenic — absolute contraindication in pregnancy",
+      "Rash, headache, neutropenia; frequent lab monitoring mandatory",
+    ],
+    evidenceNote:
+      "Target validated, molecule rejected. The value of this entry is educational: a positive biological signal does not make a usable medicine.",
+  },
+  {
+    id: "alpha-lipoic-acid",
+    generic: "Alpha-lipoic acid (thioctic acid)",
+    brands: ["Thioctacid", "various supplement brands"],
+    originalClass: "Metabolic cofactor / antioxidant (prescription for neuropathy in parts of Europe; supplement elsewhere)",
+    originalIndication: "Diabetic peripheral neuropathy (licensed in Germany and several other markets); widely sold as a dietary supplement.",
+    originalMechanism:
+      "A mitochondrial cofactor for pyruvate dehydrogenase that also acts as a redox-cycling antioxidant, regenerating glutathione and vitamins C and E and chelating transition metals.",
+    msBenefit: "Slowed whole-brain atrophy rate in progressive MS",
+    msMechanism:
+      "Progressive MS damage is driven substantially by mitochondrial failure and oxidative stress inside chronically demyelinated axons. Lipoic acid raises intracellular antioxidant capacity, reduces matrix metalloproteinase-9 and soluble adhesion molecules, and in a two-year randomised trial was associated with a lower rate of brain volume loss than placebo.",
+    domains: ["Neuroprotection"],
+    tier: "Phase II Clinical Trial",
+    phase: "Phase II (completed; confirmatory trial run)",
+    sampleSize: 118,
+    bbb: "Moderate",
+    safetyScore: 88,
+    route: "Oral capsule (1,200 mg daily in trials)",
+    canada: "Available as a natural health product in Canada (NPN, not a DIN) — confirm via DPD / NHPID lookup",
+    dpdQuery: "lipoic",
+    fdaQuery: "lipoic acid",
+    trialIntervention: "lipoic acid",
+    diagram: "metabolic",
+    trials: [
+      { nct: "NCT03161028", title: "Lipoic Acid for Progressive MS (multicentre confirmatory trial)", phase: "Phase II", status: "See live lookup" },
+      { nct: "NCT01188811", title: "Lipoic acid and brain atrophy in secondary progressive MS", phase: "Phase II", status: "Completed" },
+    ],
+    dosing:
+      "1,200 mg/day oral, taken on an empty stomach in trials because food markedly reduces absorption. Supplement products vary in salt form and bioavailability.",
+    interactions: [
+      "May potentiate glucose-lowering drugs — monitor in diabetes",
+      "Theoretical additive effect with thyroid hormone absorption; separate dosing",
+      "Chelating activity may affect mineral absorption",
+    ],
+    tolerability: [
+      "GI upset, nausea (reduced by dose splitting)",
+      "Rare hypoglycaemia",
+      "Supplement-grade products are not quality-controlled like prescription medicines — a real-world limitation",
+    ],
+    evidenceNote:
+      "Attractive safety-to-signal ratio, but the atrophy result came from a small single-centre trial; confirmatory data are what matter.",
+  },
+  {
+    id: "amiloride",
+    generic: "Amiloride hydrochloride",
+    brands: ["Midamor", "Moduret (combination)"],
+    originalClass: "Potassium-sparing diuretic (epithelial sodium channel blocker)",
+    originalIndication: "Hypertension and oedema — usually combined with a thiazide to limit potassium loss.",
+    originalMechanism:
+      "Blocks epithelial sodium channels in the distal nephron, reducing sodium reabsorption and the electrical gradient that drives potassium excretion.",
+    msBenefit: "Acid-sensing ion channel blockade to protect axons from sodium-calcium overload",
+    msMechanism:
+      "Inflamed, demyelinated axons accumulate sodium through acid-sensing ion channel 1 (ASIC1), which reverses the sodium–calcium exchanger and floods the axon with calcium — a final common pathway of axonal death. Amiloride blocks ASIC1 and was neuroprotective in experimental demyelination and in a small optic-neuritis cohort.",
+    domains: ["Neuroprotection"],
+    tier: "Phase II Clinical Trial",
+    phase: "Phase IIb (completed — did not meet primary endpoint)",
+    sampleSize: 445,
+    bbb: "Low",
+    safetyScore: 74,
+    route: "Oral tablet",
+    canada: "Marketed in Canada — confirm DIN via DPD lookup",
+    dpdQuery: "amiloride",
+    fdaQuery: "amiloride",
+    trialIntervention: "amiloride",
+    diagram: "channel",
+    trials: [
+      { nct: "NCT01910259", title: "MS-SMART — multi-arm neuroprotection trial (amiloride, riluzole, fluoxetine)", phase: "Phase IIb", status: "Completed" },
+      { nct: "NCT01802489", title: "Amiloride clinical trial in optic neuritis (ACTION)", phase: "Phase II", status: "Completed" },
+    ],
+    dosing: "5–10 mg daily in neuroprotection trials — the standard diuretic dose range.",
+    interactions: [
+      "Serious hyperkalaemia risk with ACE inhibitors, ARBs, spironolactone, potassium supplements or NSAIDs",
+      "Additive hypotension with other antihypertensives",
+      "Lithium clearance reduced",
+    ],
+    tolerability: [
+      "Hyperkalaemia — requires potassium and creatinine monitoring",
+      "Dizziness and postural hypotension (adds to MS gait instability)",
+      "Increased urinary frequency — poorly tolerated with neurogenic bladder",
+    ],
+    evidenceNote:
+      "MS-SMART was a well-powered negative trial: amiloride did not slow brain atrophy. Retained here because the ASIC1 mechanism remains of interest and negative results are part of the evidence base.",
+  },
+  {
+    id: "simvastatin",
+    generic: "Simvastatin",
+    brands: ["Zocor"],
+    originalClass: "HMG-CoA reductase inhibitor (statin)",
+    originalIndication: "Hypercholesterolaemia and cardiovascular risk reduction.",
+    originalMechanism:
+      "Competitively inhibits HMG-CoA reductase, the rate-limiting step of hepatic cholesterol synthesis, upregulating LDL receptors and lowering circulating LDL cholesterol.",
+    msBenefit: "Reduced brain atrophy rate in secondary progressive MS (Phase II); Phase III read-out pending",
+    msMechanism:
+      "Beyond lipid lowering, statins block protein prenylation of small GTPases (Rho, Ras), which shifts T-cell differentiation away from pro-inflammatory Th1/Th17 phenotypes, reduces endothelial adhesion-molecule expression, and lowers microglial activation. The MS-STAT Phase II trial reported roughly a 43% reduction in annualised brain atrophy versus placebo.",
+    domains: ["Neuroprotection"],
+    tier: "Phase III / Approved Off-Label",
+    phase: "Phase III (MS-STAT2, large multicentre)",
+    sampleSize: 964,
+    bbb: "Moderate",
+    safetyScore: 80,
+    route: "Oral tablet (high dose, 80 mg daily in trials)",
+    canada: "Marketed in Canada (multiple generics) — confirm DIN via DPD lookup",
+    dpdQuery: "simvastatin",
+    fdaQuery: "simvastatin",
+    trialIntervention: "simvastatin",
+    diagram: "microglia",
+    trials: [
+      { nct: "NCT03387670", title: "MS-STAT2 — Simvastatin 80 mg in secondary progressive MS", phase: "Phase III", status: "See live lookup" },
+      { nct: "NCT00647348", title: "MS-STAT — Phase II simvastatin brain atrophy trial", phase: "Phase II", status: "Completed" },
+    ],
+    dosing:
+      "80 mg daily — note this is the dose regulators restricted in cardiology because of myopathy risk. Trial dosing is deliberately higher than typical lipid-lowering practice.",
+    interactions: [
+      "Myopathy/rhabdomyolysis risk rises sharply with CYP3A4 inhibitors: clarithromycin, itraconazole, verapamil, diltiazem, grapefruit juice",
+      "Amiodarone and amlodipine require simvastatin dose caps",
+      "Additive myopathy risk with fibrates",
+    ],
+    tolerability: [
+      "Myalgia and creatine kinase elevation — easily confused with MS-related weakness",
+      "Transaminase elevation; liver monitoring",
+      "Reports of subjective cognitive complaints",
+      "Contraindicated in pregnancy",
+    ],
+    evidenceNote:
+      "The most advanced repurposing candidate for progressive MS by trial size. A clean Phase III result here would be the field's proof of concept.",
+  },
+  {
+    id: "minocycline",
+    generic: "Minocycline",
+    brands: ["Minocin", "Apo-Minocycline"],
+    originalClass: "Tetracycline-class antibiotic",
+    originalIndication: "Acne vulgaris, respiratory and genitourinary infections, rickettsial disease.",
+    originalMechanism:
+      "Binds the bacterial 30S ribosomal subunit and blocks aminoacyl-tRNA docking, halting protein synthesis.",
+    msBenefit: "Reduced conversion from clinically isolated syndrome to definite MS over 6 months",
+    msMechanism:
+      "Independently of its antibacterial action, minocycline is strongly lipophilic, enters the CNS, and inhibits microglial activation, matrix metalloproteinase-2/9 (which breach the blood–brain barrier), inducible nitric oxide synthase and caspase-dependent apoptosis. A Canadian-led Phase III trial in clinically isolated syndrome reported a significant reduction in conversion to MS at six months, though the effect was not sustained at 24 months.",
+    domains: ["Neuroprotection"],
+    tier: "Phase III / Approved Off-Label",
+    phase: "Phase III (completed)",
+    sampleSize: 142,
+    bbb: "High",
+    safetyScore: 66,
+    route: "Oral capsule/tablet (100 mg twice daily in trial)",
+    canada: "Marketed in Canada — confirm DIN via DPD lookup",
+    dpdQuery: "minocycline",
+    fdaQuery: "minocycline",
+    trialIntervention: "minocycline",
+    diagram: "microglia",
+    trials: [
+      { nct: "NCT00666887", title: "Minocycline in Clinically Isolated Syndrome (Canadian multicentre trial)", phase: "Phase III", status: "Completed" },
+    ],
+    dosing: "100 mg twice daily was used in the CIS trial; the same dose as moderate acne therapy.",
+    interactions: [
+      "Absorption blocked by calcium, magnesium, iron and antacids — a practical issue with vitamin D/calcium regimens common in MS",
+      "Reduces efficacy of some oral contraceptives (debated but often flagged)",
+      "Additive intracranial hypertension risk with isotretinoin",
+    ],
+    tolerability: [
+      "Vestibular effects — dizziness and vertigo, which overlap with MS symptoms",
+      "Photosensitivity; blue-grey skin and scleral pigmentation with long use",
+      "Drug-induced lupus and autoimmune hepatitis with prolonged exposure",
+      "Benign intracranial hypertension — presents with visual change, easily mistaken for optic neuritis",
+    ],
+    evidenceNote:
+      "A genuine positive Phase III in a narrow window (CIS), with durability and long-term tolerability as the unresolved questions.",
+  },
+  {
+    id: "ibudilast",
+    generic: "Ibudilast",
+    brands: ["Ketas", "MN-166 (development code)"],
+    originalClass: "Non-selective phosphodiesterase inhibitor / macrophage migration inhibitory factor inhibitor",
+    originalIndication: "Bronchial asthma and post-stroke dizziness — long approved in Japan.",
+    originalMechanism:
+      "Inhibits phosphodiesterases 3, 4, 10 and 11, raising cyclic nucleotide levels in airway smooth muscle and inflammatory cells, producing bronchodilation and anti-inflammatory effects.",
+    msBenefit: "Slowed rate of brain atrophy in progressive MS (SPRINT-MS)",
+    msMechanism:
+      "PDE4 and PDE10 inhibition in the CNS suppresses activated microglia and reactive astrocytes, the cell populations that sustain chronic smouldering inflammation behind the closed blood–brain barrier in progressive disease. SPRINT-MS showed a significantly lower rate of brain parenchymal fraction loss over 96 weeks versus placebo.",
+    domains: ["Neuroprotection", "Remyelination"],
+    tier: "Phase II Clinical Trial",
+    phase: "Phase II (completed, positive on imaging endpoint)",
+    sampleSize: 255,
+    bbb: "High",
+    safetyScore: 70,
+    route: "Oral capsule (up to 100 mg/day in trial)",
+    canada: "Not marketed in Canada — investigational outside Japan; verify via DPD lookup",
+    dpdQuery: "ibudilast",
+    fdaQuery: "ibudilast",
+    trialIntervention: "ibudilast",
+    diagram: "microglia",
+    trials: [
+      { nct: "NCT01982942", title: "SPRINT-MS — Ibudilast in primary and secondary progressive MS", phase: "Phase II", status: "Completed" },
+    ],
+    dosing: "Titrated to 100 mg/day in SPRINT-MS; GI tolerance governs titration speed.",
+    interactions: [
+      "Additive effects with other PDE inhibitors",
+      "Hepatic metabolism — caution with strong CYP inducers/inhibitors",
+      "No major DMT interaction identified; was given alongside interferon and glatiramer in trial",
+    ],
+    tolerability: [
+      "Nausea and GI upset — the leading cause of discontinuation",
+      "Headache, depression reported",
+      "Transaminase elevation requiring liver monitoring",
+    ],
+    evidenceNote:
+      "One of the few positive progressive-MS imaging trials. Not an approved product in North America, so access is trial-only — an important practical caveat.",
+  },
+  {
+    id: "amantadine",
+    generic: "Amantadine",
+    brands: ["Symmetrel", "Gocovri", "Osmolex"],
+    originalClass: "Antiviral (influenza A) / weak NMDA antagonist and dopaminergic agent",
+    originalIndication: "Influenza A prophylaxis (now largely obsolete due to resistance); Parkinson's disease and drug-induced extrapyramidal symptoms.",
+    originalMechanism:
+      "Blocks the influenza A M2 proton channel, preventing viral uncoating. Separately, it releases presynaptic dopamine, weakly antagonises NMDA receptors and has anticholinergic activity — the basis of its Parkinson's indication.",
+    msBenefit: "The most frequently prescribed off-label drug for MS fatigue",
+    msMechanism:
+      "Thought to act through dopaminergic and NMDA-glutamatergic modulation of frontal–striatal arousal circuits, raising central drive and reducing the perception of effort. It is the long-standing first-line empirical choice for MS fatigue despite a modest and contested evidence base.",
+    domains: ["Fatigue", "Cognition"],
+    tier: "Phase III / Approved Off-Label",
+    phase: "Phase III comparative trial (TRIUMPHANT-MS)",
+    sampleSize: 141,
+    bbb: "High",
+    safetyScore: 68,
+    route: "Oral capsule/tablet, 100 mg once or twice daily",
+    canada: "Marketed in Canada — confirm DIN via DPD lookup",
+    dpdQuery: "amantadine",
+    fdaQuery: "amantadine",
+    trialIntervention: "amantadine",
+    diagram: "nmda",
+    trials: [
+      { nct: "NCT03185065", title: "TRIUMPHANT-MS — Amantadine vs modafinil vs methylphenidate vs placebo for MS fatigue", phase: "Phase III", status: "Completed" },
+    ],
+    dosing:
+      "100 mg in the morning, optionally a second dose at midday. Avoid evening dosing (insomnia). Renally cleared — dose reduction required with impaired creatinine clearance.",
+    interactions: [
+      "Additive anticholinergic burden with oxybutynin, tolterodine, clemastine, tricyclics",
+      "Additive CNS stimulation with modafinil or methylphenidate",
+      "Trimethoprim/hydrochlorothiazide reduce renal clearance",
+    ],
+    tolerability: [
+      "Insomnia, vivid dreams, agitation",
+      "Livedo reticularis and ankle oedema with prolonged use",
+      "Confusion and hallucinations, especially in older patients or with renal impairment",
+      "Abrupt withdrawal can worsen symptoms",
+    ],
+    evidenceNote:
+      "TRIUMPHANT-MS found none of the three active drugs beat placebo and all caused more adverse events — a landmark negative result that should temper, not end, the discussion about empirical fatigue treatment.",
+  },
+  {
+    id: "modafinil",
+    generic: "Modafinil",
+    brands: ["Provigil", "Alertec"],
+    originalClass: "Wakefulness-promoting agent (atypical dopamine reuptake inhibitor)",
+    originalIndication: "Excessive daytime sleepiness in narcolepsy, obstructive sleep apnoea and shift-work sleep disorder.",
+    originalMechanism:
+      "Binds the dopamine transporter and weakly inhibits dopamine reuptake, with downstream effects on orexin, histamine and noradrenaline wake-promoting systems in the hypothalamus.",
+    msBenefit: "Targeted at sleepiness-predominant MS fatigue rather than fatigue in general",
+    msMechanism:
+      "Raises tonic dopaminergic and orexinergic tone in hypothalamic wake circuits. Its clearest role in MS is distinguishing true hypersomnolence — often driven by comorbid sleep apnoea or nocturnal spasticity — from the distinct phenomenon of MS fatigue, which it does not reliably improve.",
+    domains: ["Fatigue", "Cognition"],
+    tier: "Phase III / Approved Off-Label",
+    phase: "Phase III comparative trial (TRIUMPHANT-MS)",
+    sampleSize: 141,
+    bbb: "High",
+    safetyScore: 64,
+    route: "Oral tablet, 100–200 mg each morning",
+    canada: "Marketed in Canada (controlled substance scheduling applies) — confirm DIN via DPD lookup",
+    dpdQuery: "modafinil",
+    fdaQuery: "modafinil",
+    trialIntervention: "modafinil",
+    diagram: "nmda",
+    trials: [
+      { nct: "NCT03185065", title: "TRIUMPHANT-MS — comparative fatigue trial", phase: "Phase III", status: "Completed" },
+    ],
+    dosing: "100 mg each morning, titrated to 200 mg. Avoid afternoon dosing.",
+    interactions: [
+      "Induces CYP3A4 — reduces efficacy of hormonal contraceptives (clinically important; non-hormonal backup needed)",
+      "Inhibits CYP2C19 — raises levels of diazepam, phenytoin, omeprazole",
+      "Additive stimulation with amantadine, methylphenidate, caffeine",
+    ],
+    tolerability: [
+      "Headache, nausea, anxiety, insomnia",
+      "Rare but serious: Stevens-Johnson syndrome and DRESS",
+      "Blood pressure and heart rate elevation",
+      "Dependence potential is low but real; controlled scheduling in many jurisdictions",
+    ],
+    evidenceNote:
+      "Also failed to separate from placebo in TRIUMPHANT-MS. Best framed as a sleep-disorder drug with a narrow legitimate niche in MS, not a fatigue cure.",
+  },
+  {
+    id: "memantine",
+    generic: "Memantine",
+    brands: ["Namenda", "Ebixa"],
+    originalClass: "Uncompetitive NMDA receptor antagonist",
+    originalIndication: "Moderate-to-severe Alzheimer's disease.",
+    originalMechanism:
+      "Low-affinity, voltage-dependent open-channel blockade of NMDA receptors, damping pathological tonic glutamate signalling while preserving the phasic signalling needed for learning.",
+    msBenefit: "Tested for cognitive processing speed and for MS-related nystagmus",
+    msMechanism:
+      "Glutamate excitotoxicity contributes to both acute lesion injury and chronic cortical dysfunction in MS, making NMDA blockade a plausible cognitive target. In practice, randomised trials in MS cognition were negative and some participants worsened; memantine's more durable MS use is for acquired pendular nystagmus, where it reduces oscillopsia.",
+    domains: ["Cognition"],
+    tier: "Phase II Clinical Trial",
+    phase: "Phase II (completed — negative for cognition)",
+    sampleSize: 114,
+    bbb: "High",
+    safetyScore: 62,
+    route: "Oral tablet/solution, titrated to 10 mg twice daily",
+    canada: "Marketed in Canada — confirm DIN via DPD lookup",
+    dpdQuery: "memantine",
+    fdaQuery: "memantine",
+    trialIntervention: "memantine",
+    diagram: "nmda",
+    trials: [
+      { nct: "NCT00300716", title: "Memantine for cognitive impairment in multiple sclerosis", phase: "Phase II", status: "Completed" },
+      { nct: "NCT00424151", title: "Memantine for acquired pendular nystagmus in MS", phase: "Phase II", status: "Completed" },
+    ],
+    dosing: "Titrate 5 mg weekly to 10 mg twice daily. Renal dose adjustment required.",
+    interactions: [
+      "Additive CNS effects with amantadine (both NMDA-active) — avoid combining",
+      "Alkaline urine (carbonic anhydrase inhibitors, sodium bicarbonate) reduces clearance",
+      "Additive dizziness with antispasticity agents",
+    ],
+    tolerability: [
+      "Dizziness, headache, confusion",
+      "Transient worsening of fatigue and neurological symptoms reported in MS cognition trials",
+      "Generally well tolerated in nystagmus dosing",
+    ],
+    evidenceNote:
+      "An honest negative for cognition. Kept in the catalog because the nystagmus indication is a real off-label use and because negative trials shape what to ask a neurologist.",
+  },
+  {
+    id: "dalfampridine",
+    generic: "Dalfampridine / 4-aminopyridine",
+    brands: ["Ampyra", "Fampyra"],
+    originalClass: "Broad-spectrum voltage-gated potassium channel blocker (originally a research chemical and compounded preparation)",
+    originalIndication:
+      "4-aminopyridine began as a non-specific potassium channel blocker used experimentally and as a reversal agent in neuromuscular and botulism research; it had no consumer indication before its MS development programme.",
+    originalMechanism:
+      "Blocks voltage-gated potassium channels on axonal membranes, prolonging action potential duration and increasing neurotransmitter release at the synapse.",
+    msBenefit: "Improves walking speed in a responder subgroup by restoring conduction in demyelinated axons",
+    msMechanism:
+      "When myelin is stripped away, juxtaparanodal potassium channels become exposed and leak potassium, short-circuiting the action potential so it fails to propagate. Blocking those channels restores conduction along partially demyelinated fibres. Roughly one in three patients is a clear responder on timed walking tests.",
+    domains: ["Spasticity", "Cognition"],
+    tier: "Phase III / Approved Off-Label",
+    phase: "Phase III (approved for MS walking impairment)",
+    sampleSize: 301,
+    bbb: "High",
+    safetyScore: 58,
+    route: "Oral extended-release tablet, 10 mg twice daily (12 hours apart)",
+    canada: "Marketed in Canada as Fampyra — confirm DIN via DPD lookup",
+    dpdQuery: "dalfampridine",
+    fdaQuery: "dalfampridine",
+    trialIntervention: "dalfampridine",
+    diagram: "channel",
+    trials: [
+      { nct: "NCT00127530", title: "Pivotal Phase III trial of fampridine-SR for walking in MS", phase: "Phase III", status: "Completed" },
+      { nct: "NCT01328379", title: "ENHANCE — Prolonged-release fampridine and walking ability", phase: "Phase III", status: "Completed" },
+    ],
+    dosing:
+      "10 mg every 12 hours, never more — the dose-response curve for seizures is steep. Extended-release formulation only; crushing the tablet causes a dangerous peak. Contraindicated if creatinine clearance is 50 mL/min or less.",
+    interactions: [
+      "Renally cleared via OCT2 — cimetidine and other OCT2 inhibitors raise levels and seizure risk",
+      "Additive seizure risk with bupropion, tramadol, high-dose tricyclics",
+      "Do not combine with compounded 4-aminopyridine",
+    ],
+    tolerability: [
+      "Dose-dependent seizure risk — the defining safety concern",
+      "Urinary tract infection, insomnia, dizziness, paraesthesia",
+      "Balance problems and falls in some patients",
+      "Requires a 2–4 week on-treatment walking test to confirm response; non-responders should stop",
+    ],
+    evidenceNote:
+      "The clearest repurposing success story in MS symptom management: a bare mechanism-driven molecule turned into an approved therapy. Included as the paradigm case for conduction-targeted repurposing.",
+  },
+  {
+    id: "gabapentin",
+    generic: "Gabapentin",
+    brands: ["Neurontin", "Gralise"],
+    originalClass: "Antiepileptic / alpha-2-delta calcium channel subunit ligand",
+    originalIndication: "Partial-onset seizures as adjunctive therapy; postherpetic neuralgia.",
+    originalMechanism:
+      "Binds the alpha-2-delta auxiliary subunit of voltage-gated calcium channels, reducing trafficking of those channels to the presynaptic terminal and dampening release of glutamate, substance P and calcitonin gene-related peptide.",
+    msBenefit: "First-line off-label option for MS neuropathic pain, trigeminal neuralgia, paroxysmal symptoms and tonic spasms",
+    msMechanism:
+      "Demyelinated axons generate ectopic, spontaneous discharges that the brain reads as burning pain, electric-shock sensations (Lhermitte's) or tonic spasms. Reducing presynaptic calcium entry quietens that ectopic firing. It is also used for MS-related pruritus and paroxysmal dysarthria.",
+    domains: ["Nerve Pain", "Spasticity"],
+    tier: "Phase III / Approved Off-Label",
+    phase: "Approved off-label use; neuropathic pain evidence largely from non-MS populations",
+    sampleSize: 0,
+    bbb: "High",
+    safetyScore: 72,
+    route: "Oral capsule/tablet, three times daily",
+    canada: "Marketed in Canada (multiple generics) — confirm DIN via DPD lookup",
+    dpdQuery: "gabapentin",
+    fdaQuery: "gabapentin",
+    trialIntervention: "gabapentin",
+    diagram: "channel",
+    trials: [
+      { nct: "NCT00004788", title: "Gabapentin for symptomatic treatment in multiple sclerosis", phase: "Phase II", status: "Completed" },
+    ],
+    dosing:
+      "Start low (100–300 mg at night) and titrate slowly toward 900–3,600 mg/day in three divided doses. Absorption is saturable, so large single doses add little. Renal dose adjustment required.",
+    interactions: [
+      "Serious additive respiratory depression with opioids — a regulatory safety warning",
+      "Antacids reduce absorption; separate by two hours",
+      "Additive sedation with baclofen, tizanidine, benzodiazepines, clemastine",
+    ],
+    tolerability: [
+      "Sedation, dizziness, ataxia — directly compounds MS balance impairment",
+      "Peripheral oedema and weight gain",
+      "Cognitive slowing and word-finding difficulty, which can be mistaken for MS cognitive decline",
+      "Misuse potential; withdrawal symptoms on abrupt cessation",
+    ],
+    evidenceNote:
+      "Enormous real-world off-label use with surprisingly thin MS-specific trial evidence — a good example of practice outrunning data.",
+  },
+  {
+    id: "dextromethorphan-quinidine",
+    generic: "Dextromethorphan + Quinidine",
+    brands: ["Nuedexta"],
+    originalClass: "Cough suppressant (sigma-1 agonist / NMDA antagonist) combined with a class I antiarrhythmic used as a metabolic booster",
+    originalIndication:
+      "Dextromethorphan: over-the-counter antitussive. Quinidine: atrial and ventricular arrhythmias, and historically malaria.",
+    originalMechanism:
+      "Dextromethorphan suppresses the medullary cough reflex via sigma-1 receptor agonism and NMDA antagonism. Quinidine blocks sodium and potassium cardiac channels — but here it is used at a sub-therapeutic cardiac dose purely to inhibit CYP2D6 and stop dextromethorphan being destroyed on first pass.",
+    msBenefit: "Approved for pseudobulbar affect — uncontrollable laughing or crying episodes in MS and ALS",
+    msMechanism:
+      "Pseudobulbar affect arises when demyelination disconnects frontal cortical control from brainstem and cerebellar emotional-motor output. Dextromethorphan's sigma-1 and NMDA activity in those circuits restores inhibitory control over the expression of emotion without blunting mood itself. The pivotal trial (PRISM) enrolled both MS and ALS participants.",
+    domains: ["Nerve Pain", "Cognition"],
+    tier: "Phase III / Approved Off-Label",
+    phase: "Phase III (approved for PBA in MS and ALS)",
+    sampleSize: 326,
+    bbb: "High",
+    safetyScore: 60,
+    route: "Oral capsule, twice daily",
+    canada: "Nuedexta is not marketed in Canada — verify current status via DPD lookup",
+    dpdQuery: "dextromethorphan",
+    fdaQuery: "dextromethorphan quinidine",
+    trialIntervention: "dextromethorphan quinidine",
+    diagram: "nmda",
+    trials: [
+      { nct: "NCT00573443", title: "PRISM — Dextromethorphan/quinidine for pseudobulbar affect in MS and ALS", phase: "Phase III", status: "Completed" },
+    ],
+    dosing:
+      "20 mg dextromethorphan / 10 mg quinidine once daily for seven days, then twice daily. The quinidine component is deliberately sub-antiarrhythmic.",
+    interactions: [
+      "Serotonin syndrome risk with SSRIs, SNRIs, tricyclics and MAO inhibitors — and antidepressants are very common in MS",
+      "QT prolongation with other QT-prolonging drugs; contraindicated with class I/III antiarrhythmics",
+      "Quinidine inhibits CYP2D6, raising levels of many co-prescribed drugs",
+    ],
+    tolerability: [
+      "Dizziness, diarrhoea, falls",
+      "Baseline ECG required; QT monitoring in at-risk patients",
+      "Avoid with complete heart block or a history of quinidine-induced thrombocytopenia",
+      "Contraindicated with prolonged QT or concurrent MAO inhibitors",
+    ],
+    evidenceNote:
+      "A textbook rational repurposing: an old cough drug rescued by using an antiarrhythmic purely as a pharmacokinetic shield. Access outside the United States is the main limitation.",
+  },
+  {
+    id: "baclofen",
+    generic: "Baclofen",
+    brands: ["Lioresal", "Ozobax"],
+    originalClass: "GABA-B receptor agonist (developed as an antiepileptic)",
+    originalIndication:
+      "Originally synthesised as a lipophilic GABA analogue intended for epilepsy; it failed in seizures and was redirected to spasticity of spinal origin.",
+    originalMechanism:
+      "Agonist at presynaptic and postsynaptic GABA-B receptors, increasing potassium conductance and reducing calcium influx, which suppresses excitatory transmitter release.",
+    msBenefit: "Reference standard for MS spasticity; included as the comparator every new candidate is measured against",
+    msMechanism:
+      "Spinal cord demyelination removes descending inhibitory control, leaving stretch reflex arcs hyperexcitable. GABA-B agonism at the spinal interneuron level restores presynaptic inhibition, reducing tone, spasms and clonus. Intrathecal delivery via pump bypasses the blood–brain barrier for severe cases.",
+    domains: ["Spasticity"],
+    tier: "Phase III / Approved Off-Label",
+    phase: "Long-established therapy (approved for spasticity)",
+    sampleSize: 0,
+    bbb: "Low",
+    safetyScore: 70,
+    route: "Oral tablet three times daily; or intrathecal pump",
+    canada: "Marketed in Canada (oral and intrathecal) — confirm DIN via DPD lookup",
+    dpdQuery: "baclofen",
+    fdaQuery: "baclofen",
+    trialIntervention: "baclofen",
+    diagram: "gaba",
+    trials: [
+      { nct: "NCT01655537", title: "Comparative studies of antispasticity agents in multiple sclerosis", phase: "Phase IV", status: "See live lookup" },
+    ],
+    dosing:
+      "Start 5 mg three times daily, titrate to effect (commonly 40–80 mg/day). Oral bioavailability into the CNS is poor, which is why intrathecal dosing is a thousandfold lower.",
+    interactions: [
+      "Additive sedation with tizanidine, gabapentin, benzodiazepines, clemastine, opioids",
+      "Renally cleared — accumulates with impaired kidney function",
+      "Additive hypotension with antihypertensives",
+    ],
+    tolerability: [
+      "Sedation and muscle weakness — removing tone can remove the stiffness a patient leans on to stand",
+      "Abrupt withdrawal, especially intrathecal, causes a medical emergency with fever, rigidity and seizures",
+      "Lowers seizure threshold",
+      "Confusion, particularly in older patients",
+    ],
+    evidenceNote:
+      "Included as the spasticity reference point. Its own origin story — an epilepsy drug that failed and found a second life — is the oldest repurposing case in MS care.",
+  },
+  {
+    id: "tizanidine",
+    generic: "Tizanidine",
+    brands: ["Zanaflex", "Sirdalud"],
+    originalClass: "Central alpha-2 adrenergic agonist (same receptor family as the antihypertensive clonidine)",
+    originalIndication: "Spasticity management; derived from the clonidine antihypertensive chemical series.",
+    originalMechanism:
+      "Agonist at central alpha-2 adrenoceptors, reducing noradrenergic facilitation of spinal polysynaptic reflexes and presynaptic release of excitatory amino acids.",
+    msBenefit: "Spasticity reference agent with a different side-effect profile from baclofen — often combined at low doses",
+    msMechanism:
+      "Suppresses descending noradrenergic facilitation of the spinal reflex arc, reducing tone without the same degree of frank weakness as GABA-B agonism. Short half-life makes it useful for targeted nocturnal spasm control rather than round-the-clock tone reduction.",
+    domains: ["Spasticity"],
+    tier: "Phase III / Approved Off-Label",
+    phase: "Long-established therapy (approved for spasticity)",
+    sampleSize: 0,
+    bbb: "Moderate",
+    safetyScore: 66,
+    route: "Oral tablet or capsule (not interchangeable with food)",
+    canada: "Marketed in Canada — confirm DIN via DPD lookup",
+    dpdQuery: "tizanidine",
+    fdaQuery: "tizanidine",
+    trialIntervention: "tizanidine",
+    diagram: "gaba",
+    trials: [
+      { nct: "NCT00004766", title: "Tizanidine in the management of spasticity in multiple sclerosis", phase: "Phase III", status: "Completed" },
+    ],
+    dosing:
+      "Start 2 mg at night, titrate slowly to a maximum of 36 mg/day in divided doses. Tablets and capsules behave differently with food — do not switch formulation without re-titration.",
+    interactions: [
+      "Ciprofloxacin and fluvoxamine are contraindicated — CYP1A2 inhibition raises tizanidine levels up to tenfold with severe hypotension",
+      "Additive hypotension and sedation with antihypertensives and other relaxants",
+      "Oral contraceptives reduce clearance",
+    ],
+    tolerability: [
+      "Dose-limiting sedation and dry mouth",
+      "Hypotension and bradycardia",
+      "Hepatotoxicity — baseline and periodic liver tests",
+      "Rebound hypertension and tachycardia if stopped abruptly",
+    ],
+    evidenceNote:
+      "Pharmacologically a repositioned antihypertensive scaffold. Its ciprofloxacin interaction is one of the most clinically dangerous and most frequently missed in MS care.",
+  },
+];
+
+/* ============================================================
+   SCORING
+   ============================================================ */
+const PHASE_POINTS = {
+  "Phase III / Approved Off-Label": 40,
+  "Phase II Clinical Trial": 28,
+  "Preclinical / Early Study": 14,
+  "Discontinued / Safety Flag": 8,
+};
+const BBB_POINTS = { High: 15, Moderate: 10, Low: 4 };
+
+function evidenceScore(d) {
+  const phase = PHASE_POINTS[d.tier] ?? 10;
+  const sample = Math.min(20, Math.round((d.sampleSize || 0) / 50));
+  const safety = Math.round((d.safetyScore || 0) * 0.25);
+  const bbb = BBB_POINTS[d.bbb] ?? 5;
+  return Math.max(0, Math.min(100, phase + sample + safety + bbb));
+}
+
+function scoreBand(n) {
+  if (n >= 75) return { label: "Strong", cls: "text-emerald-600 dark:text-emerald-400", bar: "bg-emerald-500" };
+  if (n >= 55) return { label: "Moderate", cls: "text-indigo-600 dark:text-indigo-400", bar: "bg-indigo-500" };
+  if (n >= 35) return { label: "Early", cls: "text-amber-600 dark:text-amber-400", bar: "bg-amber-500" };
+  return { label: "Weak / flagged", cls: "text-rose-600 dark:text-rose-400", bar: "bg-rose-500" };
+}
+
+function priorityTier(total) {
+  if (total >= 7) return { tier: "Tier 1 — High priority for discussion", cls: "bg-emerald-600", note: "Strong rationale, tolerable profile, plausible CNS exposure. Worth a structured conversation with a neurologist, including trial eligibility." };
+  if (total >= 5) return { tier: "Tier 2 — Worth monitoring", cls: "bg-indigo-600", note: "Reasonable case with at least one significant gap. Track the evidence and revisit when new trial data read out." };
+  if (total >= 3) return { tier: "Tier 3 — Research interest only", cls: "bg-amber-600", note: "Mechanistically interesting but not ready to inform individual care decisions." };
+  return { tier: "Tier 4 — Not a candidate", cls: "bg-rose-600", note: "Either the rationale, the safety profile or the CNS access is insufficient to justify further consideration." };
+}
+
+/* ============================================================
+   STORAGE HOOK
+   ============================================================ */
+function useStored(key, initial) {
+  const [val, setVal] = useState(() => {
+    try {
+      const raw = window.localStorage.getItem("msrl." + key);
+      return raw === null ? initial : JSON.parse(raw);
+    } catch (e) { return initial; }
+  });
+  useEffect(() => {
+    try { window.localStorage.setItem("msrl." + key, JSON.stringify(val)); } catch (e) {}
+  }, [key, val]);
+  return [val, setVal];
+}
+
+/* ============================================================
+   SMALL UI PRIMITIVES
+   ============================================================ */
+function Badge({ children, className = "", title }) {
+  return (
+    <span title={title} className={"inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium ring-1 ring-inset whitespace-nowrap " + className}>
+      {children}
+    </span>
+  );
+}
+
+const Card = React.forwardRef(function Card({ children, className = "" }, ref) {
+  return (
+    <div ref={ref} className={"rounded-xl border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900 " + className}>
+      {children}
+    </div>
+  );
+});
+
+function SectionTitle({ icon, children, sub }) {
+  return (
+    <div className="mb-3">
+      <h3 className="flex items-center gap-2 text-sm font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+        {icon && <Icon name={icon} size={14} />}{children}
+      </h3>
+      {sub && <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">{sub}</p>}
+    </div>
+  );
+}
+
+function Button({ children, onClick, variant = "default", size = "md", className = "", disabled, title, type = "button" }) {
+  const base = "inline-flex items-center justify-center gap-1.5 rounded-lg font-medium transition focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-1 dark:focus-visible:ring-offset-slate-900 disabled:opacity-40 disabled:cursor-not-allowed";
+  const sizes = { sm: "px-2.5 py-1 text-xs", md: "px-3 py-1.5 text-sm", lg: "px-4 py-2 text-sm" };
+  const variants = {
+    default: "bg-white text-slate-700 ring-1 ring-inset ring-slate-300 hover:bg-slate-50 dark:bg-slate-800 dark:text-slate-200 dark:ring-slate-700 dark:hover:bg-slate-700",
+    primary: "bg-indigo-600 text-white hover:bg-indigo-500 shadow-sm",
+    ghost: "text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800",
+    danger: "bg-rose-50 text-rose-700 ring-1 ring-inset ring-rose-200 hover:bg-rose-100 dark:bg-rose-500/10 dark:text-rose-300 dark:ring-rose-500/30",
+  };
+  return (
+    <button type={type} title={title} disabled={disabled} onClick={onClick}
+      className={[base, sizes[size], variants[variant], className].join(" ")}>
+      {children}
+    </button>
+  );
+}
+
+function ScoreBar({ value }) {
+  const band = scoreBand(value);
+  return (
+    <div className="flex items-center gap-2">
+      <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-700">
+        <div className={"h-full rounded-full " + band.bar} style={{ width: value + "%" }} />
+      </div>
+      <span className={"w-9 text-right text-xs font-bold tabular-nums " + band.cls}>{value}</span>
+    </div>
+  );
+}
+
+/* ============================================================
+   MECHANISM DIAGRAMS (inline SVG)
+   ============================================================ */
+function MechanismDiagram({ type, drug }) {
+  const common = { className: "w-full", viewBox: "0 0 760 300", role: "img" };
+  const axis = "#94a3b8";
+  const label = (x, y, text, anchor = "middle", size = 11, weight = 500, fill = "currentColor") => (
+    <text x={x} y={y} textAnchor={anchor} fontSize={size} fontWeight={weight} fill={fill}>{text}</text>
+  );
+
+  if (type === "remyelination") {
+    return (
+      <svg {...common} aria-label="Oligodendrocyte precursor maturation and myelin wrapping">
+        <defs>
+          <marker id="arr1" markerWidth="9" markerHeight="9" refX="7" refY="4.5" orient="auto">
+            <path d="M0,0 L9,4.5 L0,9 z" fill="#6366f1" />
+          </marker>
+        </defs>
+        <text x="380" y="22" textAnchor="middle" fontSize="12" fontWeight="700" fill="currentColor">Oligodendrocyte maturation → myelin wrapping</text>
+        {[["OPC", 90, "#cbd5e1"], ["Pre-myelinating", 260, "#a5b4fc"], ["Mature OL", 430, "#818cf8"]].map(([t, x, c], i) => (
+          <g key={i}>
+            <circle cx={x} cy={110} r="28" fill={c} opacity="0.85" />
+            <circle cx={x} cy={110} r="28" fill="none" stroke="#4338ca" strokeOpacity=".4" />
+            {[0, 1, 2, 3, 4, 5].slice(0, i === 0 ? 3 : i === 1 ? 5 : 6).map(k => {
+              const a = (k / 6) * Math.PI * 2;
+              return <line key={k} x1={x + Math.cos(a) * 28} y1={110 + Math.sin(a) * 28}
+                x2={x + Math.cos(a) * (34 + i * 10)} y2={110 + Math.sin(a) * (34 + i * 10)}
+                stroke="#4f46e5" strokeWidth={1 + i * 0.6} strokeLinecap="round" opacity={.5 + i * .2} />;
+            })}
+            {label(x, 168, t, "middle", 11, 600)}
+          </g>
+        ))}
+        <line x1="128" y1="110" x2="222" y2="110" stroke="#6366f1" strokeWidth="2" markerEnd="url(#arr1)" />
+        <line x1="298" y1="110" x2="392" y2="110" stroke="#6366f1" strokeWidth="2" markerEnd="url(#arr1)" />
+        <rect x="560" y="80" width="170" height="60" rx="8" fill="#e0e7ff" stroke="#6366f1" />
+        <text x="645" y="104" textAnchor="middle" fontSize="11" fontWeight="700" fill="#3730a3">Myelinated axon</text>
+        <text x="645" y="122" textAnchor="middle" fontSize="10" fill="#4338ca">saltatory conduction restored</text>
+        <line x1="470" y1="110" x2="552" y2="110" stroke="#6366f1" strokeWidth="2" markerEnd="url(#arr1)" />
+        <g>
+          <rect x="150" y="215" width="220" height="56" rx="8" fill="#fef3c7" stroke="#f59e0b" />
+          <text x="260" y="236" textAnchor="middle" fontSize="11" fontWeight="700" fill="#92400e">Differentiation brake</text>
+          <text x="260" y="253" textAnchor="middle" fontSize="10" fill="#92400e">M1 muscarinic / RXR-γ / aged-OPC state</text>
+          <line x1="260" y1="213" x2="260" y2="150" stroke="#f59e0b" strokeWidth="2" strokeDasharray="4 3" />
+          <line x1="248" y1="162" x2="272" y2="162" stroke="#f59e0b" strokeWidth="3" />
+        </g>
+        <g>
+          <rect x="420" y="215" width="230" height="56" rx="8" fill="#dcfce7" stroke="#16a34a" />
+          <text x="535" y="236" textAnchor="middle" fontSize="11" fontWeight="700" fill="#166534">{drug}</text>
+          <text x="535" y="253" textAnchor="middle" fontSize="10" fill="#166534">releases the brake on maturation</text>
+          <path d="M420 243 C 390 243 380 200 300 180" fill="none" stroke="#16a34a" strokeWidth="2" strokeDasharray="4 3" markerEnd="url(#arr1)" />
+        </g>
+        <line x1="40" y1="190" x2="720" y2="190" stroke={axis} strokeDasharray="2 4" />
+      </svg>
+    );
+  }
+
+  if (type === "channel") {
+    return (
+      <svg {...common} aria-label="Potassium channel leak and conduction block in demyelinated axon">
+        <text x="380" y="22" textAnchor="middle" fontSize="12" fontWeight="700" fill="currentColor">Axonal ion-channel conduction block</text>
+        <rect x="60" y="92" width="640" height="46" rx="23" fill="#e2e8f0" stroke="#94a3b8" />
+        <text x="90" y="82" fontSize="10" fill="currentColor">axon</text>
+        {[120, 210].map((x, i) => (
+          <rect key={i} x={x} y="80" width="62" height="70" rx="10" fill="#c7d2fe" stroke="#6366f1" />
+        ))}
+        <text x="182" y="70" textAnchor="middle" fontSize="10" fontWeight="600" fill="#4338ca">intact myelin</text>
+        <rect x="340" y="80" width="150" height="70" rx="10" fill="none" stroke="#f43f5e" strokeDasharray="5 4" />
+        <text x="415" y="70" textAnchor="middle" fontSize="10" fontWeight="700" fill="#be123c">demyelinated segment</text>
+        {[360, 390, 420, 450].map((x, i) => (
+          <g key={i}>
+            <rect x={x - 6} y="86" width="12" height="20" rx="3" fill="#f43f5e" />
+            <path d={"M" + x + " 84 L" + x + " 56"} stroke="#f43f5e" strokeWidth="2" />
+            <text x={x} y="50" textAnchor="middle" fontSize="10" fill="#be123c">K⁺</text>
+          </g>
+        ))}
+        <text x="415" y="175" textAnchor="middle" fontSize="10" fill="#be123c">exposed juxtaparanodal K⁺ channels leak current</text>
+        <path d="M70 115 L140 115 L160 100 L180 130 L200 115 L300 115" fill="none" stroke="#16a34a" strokeWidth="2.5" />
+        <path d="M300 115 L330 115 L345 108 L358 120 L370 115 L470 115" fill="none" stroke="#f43f5e" strokeWidth="2.5" strokeDasharray="5 4" />
+        <text x="250" y="230" textAnchor="middle" fontSize="10" fontWeight="600" fill="#166534">action potential propagates</text>
+        <text x="420" y="230" textAnchor="middle" fontSize="10" fontWeight="600" fill="#be123c">propagation fails</text>
+        <rect x="520" y="196" width="200" height="66" rx="8" fill="#dcfce7" stroke="#16a34a" />
+        <text x="620" y="218" textAnchor="middle" fontSize="11" fontWeight="700" fill="#166534">{drug}</text>
+        <text x="620" y="235" textAnchor="middle" fontSize="10" fill="#166534">blocks the leak channel,</text>
+        <text x="620" y="250" textAnchor="middle" fontSize="10" fill="#166534">conduction is restored</text>
+        <path d="M520 229 C 490 229 480 150 470 130" fill="none" stroke="#16a34a" strokeWidth="2" strokeDasharray="4 3" />
+      </svg>
+    );
+  }
+
+  if (type === "nmda") {
+    return (
+      <svg {...common} aria-label="NMDA receptor and monoamine modulation at the synapse">
+        <text x="380" y="22" textAnchor="middle" fontSize="12" fontWeight="700" fill="currentColor">Glutamatergic / monoaminergic synaptic modulation</text>
+        <path d="M80 60 Q 150 60 180 120 L180 160 Q 150 215 80 215 Z" fill="#e0e7ff" stroke="#6366f1" />
+        <text x="118" y="140" fontSize="10" fontWeight="600" fill="#3730a3">presynaptic</text>
+        <path d="M600 60 Q 530 60 500 120 L500 160 Q 530 215 600 215 Z" fill="#f1f5f9" stroke="#94a3b8" />
+        <text x="528" y="140" fontSize="10" fontWeight="600" fill="currentColor">postsynaptic</text>
+        {[90, 125, 160].map((y, i) => (
+          <circle key={i} cx={250 + i * 30} cy={y + 20} r="7" fill="#6366f1" opacity=".8" />
+        ))}
+        <text x="300" y="80" textAnchor="middle" fontSize="10" fill="#4338ca">glutamate / dopamine</text>
+        <rect x="470" y="100" width="34" height="80" rx="6" fill="#fda4af" stroke="#e11d48" />
+        <text x="487" y="196" textAnchor="middle" fontSize="10" fontWeight="700" fill="#9f1239">NMDA-R</text>
+        <circle cx="487" cy="140" r="9" fill="#fff" stroke="#e11d48" />
+        <text x="487" y="144" textAnchor="middle" fontSize="8" fill="#9f1239">Ca²⁺</text>
+        <rect x="190" y="235" width="250" height="50" rx="8" fill="#fee2e2" stroke="#ef4444" />
+        <text x="315" y="256" textAnchor="middle" fontSize="11" fontWeight="700" fill="#991b1b">Excitotoxic tonic signalling</text>
+        <text x="315" y="273" textAnchor="middle" fontSize="10" fill="#991b1b">calcium overload → neuronal injury</text>
+        <rect x="470" y="235" width="250" height="50" rx="8" fill="#dcfce7" stroke="#16a34a" />
+        <text x="595" y="256" textAnchor="middle" fontSize="11" fontWeight="700" fill="#166534">{drug}</text>
+        <text x="595" y="273" textAnchor="middle" fontSize="10" fill="#166534">dampens pathological signalling</text>
+        <path d="M560 233 C 540 210 510 195 500 182" fill="none" stroke="#16a34a" strokeWidth="2" strokeDasharray="4 3" />
+        <text x="640" y="120" textAnchor="middle" fontSize="10" fill="currentColor">frontal–brainstem</text>
+        <text x="640" y="135" textAnchor="middle" fontSize="10" fill="currentColor">control circuits</text>
+      </svg>
+    );
+  }
+
+  if (type === "microglia") {
+    return (
+      <svg {...common} aria-label="Microglial activation dampening">
+        <text x="380" y="22" textAnchor="middle" fontSize="12" fontWeight="700" fill="currentColor">Microglial / astrocytic activation dampening</text>
+        <g>
+          <circle cx="170" cy="120" r="30" fill="#fecaca" stroke="#ef4444" />
+          {Array.from({ length: 10 }).map((_, k) => {
+            const a = (k / 10) * Math.PI * 2;
+            return <line key={k} x1={170 + Math.cos(a) * 30} y1={120 + Math.sin(a) * 30}
+              x2={170 + Math.cos(a) * 46} y2={120 + Math.sin(a) * 46} stroke="#ef4444" strokeWidth="2.5" strokeLinecap="round" />;
+          })}
+          <text x="170" y="192" textAnchor="middle" fontSize="11" fontWeight="700" fill="#991b1b">Activated microglia</text>
+          <text x="170" y="208" textAnchor="middle" fontSize="10" fill="#991b1b">TNF-α · IL-1β · iNOS · MMP-9</text>
+        </g>
+        <g>
+          <circle cx="580" cy="120" r="22" fill="#bbf7d0" stroke="#16a34a" />
+          {Array.from({ length: 14 }).map((_, k) => {
+            const a = (k / 14) * Math.PI * 2;
+            return <line key={k} x1={580 + Math.cos(a) * 22} y1={120 + Math.sin(a) * 22}
+              x2={580 + Math.cos(a) * 42} y2={120 + Math.sin(a) * 42} stroke="#16a34a" strokeWidth="1" strokeLinecap="round" />;
+          })}
+          <text x="580" y="192" textAnchor="middle" fontSize="11" fontWeight="700" fill="#166534">Surveilling microglia</text>
+          <text x="580" y="208" textAnchor="middle" fontSize="10" fill="#166534">homeostatic, ramified</text>
+        </g>
+        <path d="M232 120 L518 120" stroke="#64748b" strokeWidth="2" strokeDasharray="6 4" />
+        <rect x="300" y="238" width="160" height="46" rx="8" fill="#dcfce7" stroke="#16a34a" />
+        <text x="380" y="259" textAnchor="middle" fontSize="11" fontWeight="700" fill="#166534">{drug}</text>
+        <text x="380" y="275" textAnchor="middle" fontSize="10" fill="#166534">PDE / MMP / prenylation</text>
+        <line x1="380" y1="236" x2="380" y2="134" stroke="#16a34a" strokeWidth="2" strokeDasharray="4 3" />
+        <text x="380" y="100" textAnchor="middle" fontSize="10" fill="currentColor">phenotype shift</text>
+        <rect x="60" y="238" width="200" height="46" rx="8" fill="#fef3c7" stroke="#f59e0b" />
+        <text x="160" y="259" textAnchor="middle" fontSize="11" fontWeight="700" fill="#92400e">Smouldering inflammation</text>
+        <text x="160" y="275" textAnchor="middle" fontSize="10" fill="#92400e">behind a closed blood–brain barrier</text>
+      </svg>
+    );
+  }
+
+  if (type === "metabolic") {
+    return (
+      <svg {...common} aria-label="Mitochondrial and metabolic neuroprotection">
+        <text x="380" y="22" textAnchor="middle" fontSize="12" fontWeight="700" fill="currentColor">Mitochondrial energetics &amp; redox balance in the axon</text>
+        <rect x="60" y="100" width="640" height="44" rx="22" fill="#e2e8f0" stroke="#94a3b8" />
+        <text x="92" y="92" fontSize="10" fill="currentColor">chronically demyelinated axon</text>
+        {[180, 300, 420, 540].map((x, i) => (
+          <g key={i}>
+            <ellipse cx={x} cy="122" rx="30" ry="15" fill={i < 2 ? "#fecaca" : "#bbf7d0"} stroke={i < 2 ? "#ef4444" : "#16a34a"} />
+            <path d={"M" + (x - 20) + " 122 q 7 -8 14 0 q 7 8 14 0"} fill="none" stroke={i < 2 ? "#991b1b" : "#166534"} strokeWidth="1.5" />
+          </g>
+        ))}
+        <text x="240" y="168" textAnchor="middle" fontSize="10" fontWeight="600" fill="#991b1b">failing mitochondria · ROS</text>
+        <text x="480" y="168" textAnchor="middle" fontSize="10" fontWeight="600" fill="#166534">restored energetics</text>
+        <rect x="250" y="206" width="260" height="60" rx="8" fill="#dcfce7" stroke="#16a34a" />
+        <text x="380" y="228" textAnchor="middle" fontSize="11" fontWeight="700" fill="#166534">{drug}</text>
+        <text x="380" y="245" textAnchor="middle" fontSize="10" fill="#166534">AMPK activation · glutathione recycling</text>
+        <text x="380" y="259" textAnchor="middle" fontSize="10" fill="#166534">· reduced oxidative load</text>
+        <path d="M380 204 L380 150" stroke="#16a34a" strokeWidth="2" strokeDasharray="4 3" />
+        <text x="640" y="236" textAnchor="middle" fontSize="10" fontWeight="700" fill="currentColor">↓ brain volume loss</text>
+        <text x="640" y="252" textAnchor="middle" fontSize="10" fill="currentColor">(imaging surrogate)</text>
+        <path d="M560 122 L680 122 L680 212" fill="none" stroke="#64748b" strokeDasharray="4 3" />
+      </svg>
+    );
+  }
+
+  // gaba
+  return (
+    <svg {...common} aria-label="Spinal reflex arc inhibition">
+      <text x="380" y="22" textAnchor="middle" fontSize="12" fontWeight="700" fill="currentColor">Spinal reflex arc — restoring inhibitory control</text>
+      <ellipse cx="200" cy="130" rx="70" ry="52" fill="#e0e7ff" stroke="#6366f1" />
+      <text x="200" y="128" textAnchor="middle" fontSize="11" fontWeight="700" fill="#3730a3">spinal cord</text>
+      <text x="200" y="145" textAnchor="middle" fontSize="10" fill="#4338ca">interneuron pool</text>
+      <path d="M270 110 L470 92" stroke="#64748b" strokeWidth="2" />
+      <path d="M270 150 L470 170" stroke="#64748b" strokeWidth="2" />
+      <rect x="470" y="70" width="140" height="44" rx="8" fill="#f1f5f9" stroke="#94a3b8" />
+      <text x="540" y="97" textAnchor="middle" fontSize="10" fontWeight="600" fill="currentColor">muscle spindle (in)</text>
+      <rect x="470" y="150" width="140" height="44" rx="8" fill="#fee2e2" stroke="#ef4444" />
+      <text x="540" y="170" textAnchor="middle" fontSize="10" fontWeight="700" fill="#991b1b">α-motor output</text>
+      <text x="540" y="185" textAnchor="middle" fontSize="10" fill="#991b1b">hypertonia · clonus · spasm</text>
+      <path d="M200 60 L200 20" stroke="#f59e0b" strokeWidth="2" strokeDasharray="4 3" />
+      <text x="200" y="14" textAnchor="middle" fontSize="10" fontWeight="600" fill="#92400e">descending inhibition lost to demyelination</text>
+      <rect x="100" y="230" width="230" height="56" rx="8" fill="#dcfce7" stroke="#16a34a" />
+      <text x="215" y="252" textAnchor="middle" fontSize="11" fontWeight="700" fill="#166534">{drug}</text>
+      <text x="215" y="269" textAnchor="middle" fontSize="10" fill="#166534">GABA-B / α2 presynaptic inhibition</text>
+      <path d="M215 228 L205 184" stroke="#16a34a" strokeWidth="2" strokeDasharray="4 3" />
+      <rect x="400" y="230" width="280" height="56" rx="8" fill="#fef3c7" stroke="#f59e0b" />
+      <text x="540" y="252" textAnchor="middle" fontSize="11" fontWeight="700" fill="#92400e">Trade-off</text>
+      <text x="540" y="269" textAnchor="middle" fontSize="10" fill="#92400e">reducing tone can unmask underlying weakness</text>
+    </svg>
+  );
+}
+
+/* ============================================================
+   LIVE API LOOKUPS
+   ============================================================ */
+const JSON_TIMEOUT = 12000;
+
+async function fetchJSON(url) {
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), JSON_TIMEOUT);
+  try {
+    const res = await fetch(url, { signal: ctrl.signal, headers: { Accept: "application/json" } });
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    return await res.json();
+  } finally { clearTimeout(t); }
+}
+
+const HC_BASE = "https://health-products.canada.ca/api/drug/";
+
+function hcRow(p, status) {
+  return {
+    din: p.drug_identification_number || "—",
+    brand: p.brand_name || "—",
+    company: p.company_name || "—",
+    status: (status && status.status) || p.class_name || "—",
+  };
+}
+
+async function lookupHealthCanada(query) {
+  // 1. Direct brand-name match first — fastest path when the term is a brand.
+  const byBrand = await fetchJSON(HC_BASE + "drugproduct/?lang=en&type=json&brandname=" + encodeURIComponent(query))
+    .catch(() => []);
+  if (Array.isArray(byBrand) && byBrand.length) {
+    return byBrand.slice(0, 8).map(p => hcRow(p, null));
+  }
+
+  // 2. Fall back to the active-ingredient index, which is what a generic name hits.
+  const ings = await fetchJSON(HC_BASE + "activeingredient/?lang=en&type=json&ingredientname=" + encodeURIComponent(query));
+  const codes = [];
+  (Array.isArray(ings) ? ings : []).forEach(r => {
+    if (r.drug_code && codes.indexOf(r.drug_code) === -1 && codes.length < 6) codes.push(r.drug_code);
+  });
+  if (!codes.length) return [];
+
+  const rows = await Promise.all(codes.map(async code => {
+    const [prod, stat] = await Promise.all([
+      fetchJSON(HC_BASE + "drugproduct/?lang=en&type=json&id=" + code).catch(() => null),
+      fetchJSON(HC_BASE + "status/?lang=en&type=json&id=" + code).catch(() => null),
+    ]);
+    const p = Array.isArray(prod) ? prod[0] : prod;
+    const s = Array.isArray(stat) ? stat[0] : stat;
+    return p ? hcRow(p, s) : null;
+  }));
+  return rows.filter(Boolean);
+}
+
+async function lookupOpenFDA(query) {
+  const url = "https://api.fda.gov/drug/label.json?limit=1&search=" +
+    encodeURIComponent('openfda.generic_name:"' + query + '" OR openfda.substance_name:"' + query + '"');
+  const data = await fetchJSON(url);
+  const r = (data.results || [])[0];
+  if (!r) throw new Error("No label returned");
+  const first = (k) => Array.isArray(r[k]) ? r[k][0] : (r[k] || "");
+  const clip = (s, n) => (s || "").replace(/\s+/g, " ").trim().slice(0, n);
+  return {
+    brandNames: ((r.openfda && r.openfda.brand_name) || []).slice(0, 4),
+    indications: clip(first("indications_and_usage"), 700),
+    boxed: clip(first("boxed_warning"), 700),
+    warnings: clip(first("warnings_and_cautions") || first("warnings"), 600),
+    adverse: clip(first("adverse_reactions"), 600),
+  };
+}
+
+async function lookupTrials(intervention) {
+  const params = new URLSearchParams({
+    "query.cond": "Multiple Sclerosis",
+    "query.intr": intervention,
+    "filter.overallStatus": "RECRUITING|ACTIVE_NOT_RECRUITING|COMPLETED|ENROLLING_BY_INVITATION|NOT_YET_RECRUITING",
+    pageSize: "20",
+    countTotal: "true",
+    fields: "NCTId|BriefTitle|OverallStatus|Phase|EnrollmentCount|LeadSponsorName|StartDate",
+  });
+  const data = await fetchJSON("https://clinicaltrials.gov/api/v2/studies?" + params.toString());
+  const studies = (data.studies || []).map(s => {
+    const p = s.protocolSection || {};
+    const id = p.identificationModule || {};
+    const st = p.statusModule || {};
+    const des = p.designModule || {};
+    const spon = p.sponsorCollaboratorsModule || {};
+    return {
+      nct: id.nctId || "—",
+      title: id.briefTitle || "—",
+      status: st.overallStatus || "—",
+      phase: (des.phases || []).join(", ") || "N/A",
+      enrollment: (des.enrollmentInfo && des.enrollmentInfo.count) || null,
+      sponsor: (spon.leadSponsor && spon.leadSponsor.name) || "—",
+    };
+  });
+  return { total: data.totalCount ?? studies.length, studies };
+}
+
+function useLiveLookup(drug) {
+  const [state, setState] = useState({ hc: null, fda: null, ct: null });
+  const key = drug && drug.id;
+  useEffect(() => {
+    if (!drug) return;
+    let alive = true;
+    setState({
+      hc: { status: "loading" }, fda: { status: "loading" }, ct: { status: "loading" },
+    });
+    const run = (name, fn, q) => fn(q)
+      .then(data => { if (alive) setState(s => ({ ...s, [name]: { status: "ok", data } })); })
+      .catch(err => { if (alive) setState(s => ({ ...s, [name]: { status: "error", error: String(err.message || err) } })); });
+    run("hc", lookupHealthCanada, drug.dpdQuery);
+    run("fda", lookupOpenFDA, drug.fdaQuery);
+    run("ct", lookupTrials, drug.trialIntervention);
+    return () => { alive = false; };
+  }, [key]);
+  return state;
+}
+
+/* ============================================================
+   LIVE LOOKUP BAR
+   ============================================================ */
+function LookupPanel({ title, icon, state, children, fallback }) {
+  const s = state || { status: "idle" };
+  return (
+    <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-slate-900/60">
+      <div className="mb-2 flex items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200">
+          <Icon name={icon} size={13} />{title}
+        </div>
+        {s.status === "loading" && <Badge className="bg-slate-200 text-slate-600 ring-slate-300 dark:bg-slate-800 dark:text-slate-300 dark:ring-slate-700"><Icon name="loader" size={10} className="animate-spin" />querying</Badge>}
+        {s.status === "ok" && <Badge className="bg-emerald-100 text-emerald-700 ring-emerald-600/20 dark:bg-emerald-500/10 dark:text-emerald-300 dark:ring-emerald-400/30"><Icon name="check" size={10} />live</Badge>}
+        {s.status === "error" && <Badge className="bg-amber-100 text-amber-800 ring-amber-600/20 dark:bg-amber-500/10 dark:text-amber-300 dark:ring-amber-400/30"><Icon name="wifi-off" size={10} />local data</Badge>}
+      </div>
+      {s.status === "loading" && <div className="space-y-1.5">{[0, 1, 2].map(i => <div key={i} className="h-2.5 animate-pulse rounded bg-slate-200 dark:bg-slate-800" style={{ width: (90 - i * 18) + "%" }} />)}</div>}
+      {s.status === "ok" && children(s.data)}
+      {s.status === "error" && (
+        <div className="text-[11px] leading-relaxed text-slate-600 dark:text-slate-400">
+          <p className="mb-1.5 italic">Live endpoint unavailable ({s.error}) — showing the pre-seeded local reference.</p>
+          {fallback}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function LiveLookupBar({ drug, onDins }) {
+  const live = useLiveLookup(drug);
+  useEffect(() => {
+    if (live.hc && live.hc.status === "ok" && onDins) {
+      const dins = live.hc.data.map(r => r.din).filter(d => d && d !== "—");
+      if (dins.length) onDins(drug.id, dins);
+    }
+  }, [live.hc, drug.id]);
+  return (
+    <div className="grid gap-3 lg:grid-cols-3">
+      <LookupPanel
+        title="Health Canada DPD"
+        icon="maple-leaf"
+        state={live.hc}
+        fallback={<p><span className="font-semibold">Seeded status:</span> {drug.canada}</p>}
+      >
+        {(rows) => rows.length ? (
+          <div className="max-h-36 space-y-1.5 overflow-auto scrollbar-thin pr-1">
+            {rows.map((r, i) => (
+              <div key={i} className="rounded border border-slate-200 bg-white px-2 py-1 dark:border-slate-700 dark:bg-slate-800">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="truncate text-[11px] font-semibold">{r.brand}</span>
+                  <span className="shrink-0 font-mono text-[10px] text-indigo-600 dark:text-indigo-300">DIN {r.din}</span>
+                </div>
+                <div className="truncate text-[10px] text-slate-500 dark:text-slate-400">{r.company} · {r.status}</div>
+              </div>
+            ))}
+          </div>
+        ) : <p className="text-[11px] text-slate-500 dark:text-slate-400">No Canadian product record returned for this search term. Seeded status: {drug.canada}</p>}
+      </LookupPanel>
+
+      <LookupPanel
+        title="OpenFDA Drug Label"
+        icon="shield-alert"
+        state={live.fda}
+        fallback={
+          <div>
+            <p className="mb-1"><span className="font-semibold">Approved purpose:</span> {drug.originalIndication}</p>
+            <p><span className="font-semibold">Key tolerability:</span> {drug.tolerability[0]}</p>
+          </div>
+        }
+      >
+        {(d) => (
+          <div className="max-h-36 space-y-1.5 overflow-auto scrollbar-thin pr-1 text-[11px] leading-relaxed">
+            {d.brandNames.length > 0 && <p className="text-slate-500 dark:text-slate-400">Labelled as: {d.brandNames.join(", ")}</p>}
+            {d.boxed && (
+              <p className="rounded bg-rose-50 p-1.5 text-rose-800 ring-1 ring-rose-200 dark:bg-rose-500/10 dark:text-rose-300 dark:ring-rose-500/30">
+                <span className="font-bold">BOXED WARNING: </span>{d.boxed}
+              </p>
+            )}
+            {d.indications && <p><span className="font-semibold">Indications: </span>{d.indications}</p>}
+            {d.adverse && <p className="text-slate-600 dark:text-slate-400"><span className="font-semibold">Adverse reactions: </span>{d.adverse}</p>}
+          </div>
+        )}
+      </LookupPanel>
+
+      <LookupPanel
+        title="ClinicalTrials.gov v2"
+        icon="flask-conical"
+        state={live.ct}
+        fallback={
+          <ul className="space-y-1">
+            {drug.trials.map(t => (
+              <li key={t.nct}>
+                <a className="font-mono text-indigo-600 underline dark:text-indigo-300" target="_blank" rel="noopener noreferrer"
+                  href={"https://clinicaltrials.gov/study/" + t.nct}>{t.nct}</a> — {t.title}
+              </li>
+            ))}
+          </ul>
+        }
+      >
+        {(d) => (
+          <div>
+            <p className="mb-1.5 text-[11px] font-semibold text-slate-700 dark:text-slate-200">
+              {d.total} registered stud{d.total === 1 ? "y" : "ies"} pairing this drug with multiple sclerosis
+            </p>
+            <div className="max-h-32 space-y-1 overflow-auto scrollbar-thin pr-1">
+              {d.studies.map(t => (
+                <div key={t.nct} className="rounded border border-slate-200 bg-white px-2 py-1 dark:border-slate-700 dark:bg-slate-800">
+                  <div className="flex items-center gap-1.5">
+                    <a className="font-mono text-[10px] font-semibold text-indigo-600 underline dark:text-indigo-300"
+                      href={"https://clinicaltrials.gov/study/" + t.nct} target="_blank" rel="noopener noreferrer">{t.nct}</a>
+                    <span className="text-[10px] text-slate-500 dark:text-slate-400">{t.phase} · {t.status}</span>
+                  </div>
+                  <div className="truncate text-[10px] text-slate-600 dark:text-slate-300" title={t.title}>{t.title}</div>
+                </div>
+              ))}
+              {d.studies.length === 0 && <p className="text-[11px] text-slate-500">No studies matched this intervention and condition pair.</p>}
+            </div>
+          </div>
+        )}
+      </LookupPanel>
+    </div>
+  );
+}
+
+/* ============================================================
+   DRUG CARD
+   ============================================================ */
+function DrugCard({ drug, onOpen, onShortlist, shortlisted, onCompare, inCompare, compareFull }) {
+  const score = evidenceScore(drug);
+  return (
+    <Card className="group flex flex-col overflow-hidden transition hover:border-indigo-300 hover:shadow-md dark:hover:border-indigo-700">
+      <div className="flex-1 p-4">
+        <div className="mb-2 flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <h3 className="truncate text-[15px] font-bold leading-tight text-slate-900 dark:text-slate-50">{drug.generic}</h3>
+            <p className="mt-0.5 truncate text-[11px] text-slate-500 dark:text-slate-400">{drug.brands.join(" · ")}</p>
+          </div>
+          <button onClick={() => onShortlist(drug.id)} title={shortlisted ? "Remove from discussion list" : "Add to discussion list"}
+            className={"shrink-0 rounded-lg p-1.5 ring-1 ring-inset transition " + (shortlisted
+              ? "bg-indigo-600 text-white ring-indigo-600"
+              : "bg-white text-slate-400 ring-slate-300 hover:text-indigo-600 dark:bg-slate-800 dark:ring-slate-700")}>
+            <Icon name={shortlisted ? "bookmark-check" : "bookmark-plus"} size={15} />
+          </button>
+        </div>
+
+        <div className="mb-3 flex flex-wrap gap-1">
+          <Badge className={TIER_STYLE[drug.tier]}>{drug.tier.replace(" / ", " · ")}</Badge>
+          <Badge className={BBB_STYLE[drug.bbb]} title="Blood–brain barrier penetration">BBB {drug.bbb}</Badge>
+          {drug.domains.map(d => <Badge key={d} className={DOMAIN_CHIP[d]}>{d}</Badge>)}
+        </div>
+
+        <dl className="space-y-2 text-[12px]">
+          <div>
+            <dt className="font-semibold text-slate-500 dark:text-slate-400">Approved for</dt>
+            <dd className="text-slate-700 dark:text-slate-300">{drug.originalClass}</dd>
+          </div>
+          <div>
+            <dt className="font-semibold text-slate-500 dark:text-slate-400">Target MS benefit</dt>
+            <dd className="text-slate-800 dark:text-slate-200">{drug.msBenefit}</dd>
+          </div>
+        </dl>
+
+        <div className="mt-3">
+          <div className="mb-1 flex items-center justify-between text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+            <span>Evidence score</span><span>{scoreBand(score).label}</span>
+          </div>
+          <ScoreBar value={score} />
+        </div>
+      </div>
+
+      <div className="flex items-center gap-2 border-t border-slate-100 bg-slate-50/60 px-3 py-2 dark:border-slate-800 dark:bg-slate-900/50">
+        <Button size="sm" variant="primary" onClick={() => onOpen(drug.id)} className="flex-1">
+          <Icon name="microscope" size={13} />Deep dive
+        </Button>
+        <Button size="sm" variant={inCompare ? "danger" : "default"} disabled={!inCompare && compareFull}
+          title={!inCompare && compareFull ? "Comparison is limited to 4 medicines" : "Toggle in comparison matrix"}
+          onClick={() => onCompare(drug.id)}>
+          <Icon name={inCompare ? "minus" : "columns-3"} size={13} />{inCompare ? "Remove" : "Compare"}
+        </Button>
+      </div>
+    </Card>
+  );
+}
+
+/* ============================================================
+   VIEW 1 — EXPLORER
+   ============================================================ */
+function ExplorerView({ drugs, filters, setFilters, onOpen, shortlist, toggleShortlist, compare, toggleCompare, dinIndex }) {
+  const classes = useMemo(() => {
+    const s = new Set(drugs.map(d => d.originalClass.split(/[—(/]/)[0].trim()));
+    return Array.from(s).sort();
+  }, [drugs]);
+
+  const filtered = useMemo(() => {
+    const q = filters.q.trim().toLowerCase();
+    return drugs.filter(d => {
+      if (filters.domain !== "all" && !d.domains.includes(filters.domain)) return false;
+      if (filters.tier !== "all" && d.tier !== filters.tier) return false;
+      if (filters.cls !== "all" && !d.originalClass.toLowerCase().startsWith(filters.cls.toLowerCase().slice(0, 12))) return false;
+      if (!q) return true;
+      const dins = (dinIndex[d.id] || []).join(" ");
+      const hay = [d.generic, d.brands.join(" "), d.originalClass, d.originalIndication, d.msBenefit, dins, d.domains.join(" ")].join(" ").toLowerCase();
+      return hay.includes(q);
+    }).sort((a, b) => filters.sort === "score" ? evidenceScore(b) - evidenceScore(a) : a.generic.localeCompare(b.generic));
+  }, [drugs, filters, dinIndex]);
+
+  const set = (k, v) => setFilters(f => ({ ...f, [k]: v }));
+  const activeCount = ["domain", "tier", "cls"].filter(k => filters[k] !== "all").length + (filters.q ? 1 : 0);
+
+  return (
+    <div>
+      <Card className="mb-5 p-4">
+        <div className="mb-3 flex flex-col gap-3 md:flex-row md:items-center">
+          <div className="relative flex-1">
+            <Icon name="search" size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+            <input value={filters.q} onChange={e => set("q", e.target.value)}
+              placeholder="Search generic name, brand, Canadian DIN, or original condition…"
+              className="w-full rounded-lg border border-slate-300 bg-white py-2 pl-9 pr-9 text-sm placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500 dark:border-slate-700 dark:bg-slate-950 dark:placeholder:text-slate-500" />
+            {filters.q && (
+              <button onClick={() => set("q", "")} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600">
+                <Icon name="x" size={14} />
+              </button>
+            )}
+          </div>
+          <div className="flex items-center gap-2">
+            <label className="text-xs font-medium text-slate-500 dark:text-slate-400">Sort</label>
+            <select value={filters.sort} onChange={e => set("sort", e.target.value)}
+              className="rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950">
+              <option value="score">Evidence score</option>
+              <option value="name">Name (A–Z)</option>
+            </select>
+          </div>
+        </div>
+
+        <div className="grid gap-3 md:grid-cols-3">
+          <div>
+            <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wide text-slate-400">MS target symptom / goal</label>
+            <select value={filters.domain} onChange={e => set("domain", e.target.value)}
+              className="w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950">
+              <option value="all">All MS targets</option>
+              {DOMAINS.map(d => <option key={d.key} value={d.key}>{d.label}</option>)}
+            </select>
+          </div>
+          <div>
+            <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wide text-slate-400">Original approved class</label>
+            <select value={filters.cls} onChange={e => set("cls", e.target.value)}
+              className="w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950">
+              <option value="all">All original classes</option>
+              {classes.map(c => <option key={c} value={c}>{c}</option>)}
+            </select>
+          </div>
+          <div>
+            <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wide text-slate-400">Evidence tier</label>
+            <select value={filters.tier} onChange={e => set("tier", e.target.value)}
+              className="w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950">
+              <option value="all">All evidence tiers</option>
+              {TIERS.map(t => <option key={t} value={t}>{t}</option>)}
+            </select>
+          </div>
+        </div>
+
+        <div className="mt-3 flex items-center justify-between">
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            <span className="font-semibold text-slate-700 dark:text-slate-200">{filtered.length}</span> of {drugs.length} candidates
+            {activeCount > 0 && <span> · {activeCount} filter{activeCount > 1 ? "s" : ""} active</span>}
+            <span className="hidden md:inline"> · DINs become searchable once a drug's deep dive has run its Health Canada lookup
+              ({Object.keys(dinIndex).length} cached)</span>
+          </p>
+          {activeCount > 0 && (
+            <Button size="sm" variant="ghost" onClick={() => setFilters({ q: "", domain: "all", cls: "all", tier: "all", sort: filters.sort })}>
+              <Icon name="rotate-ccw" size={12} />Reset
+            </Button>
+          )}
+        </div>
+      </Card>
+
+      {DOMAINS.filter(dom => filters.domain === "all" || filters.domain === dom.key).map(dom => {
+        const group = filtered.filter(d => d.domains[0] === dom.key || (filters.domain === dom.key && d.domains.includes(dom.key)));
+        const unique = group.filter((d, i, a) => a.findIndex(x => x.id === d.id) === i);
+        if (!unique.length) return null;
+        return (
+          <section key={dom.key} className="mb-7">
+            <div className="mb-3 flex items-center gap-2">
+              <Icon name={dom.icon} size={15} className="text-indigo-600 dark:text-indigo-400" />
+              <h2 className="text-sm font-bold uppercase tracking-wide text-slate-700 dark:text-slate-200">{dom.label}</h2>
+              <span className="rounded-full bg-slate-200 px-1.5 text-[10px] font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">{unique.length}</span>
+              <div className="ml-1 h-px flex-1 bg-slate-200 dark:bg-slate-800" />
+            </div>
+            <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+              {unique.map(d => (
+                <DrugCard key={d.id} drug={d} onOpen={onOpen}
+                  onShortlist={toggleShortlist} shortlisted={shortlist.includes(d.id)}
+                  onCompare={toggleCompare} inCompare={compare.includes(d.id)} compareFull={compare.length >= 4} />
+              ))}
+            </div>
+          </section>
+        );
+      })}
+
+      {filtered.length === 0 && (
+        <Card className="p-10 text-center">
+          <Icon name="search-x" size={28} className="mx-auto mb-3 text-slate-300 dark:text-slate-600" />
+          <p className="text-sm font-semibold">No candidates match these filters</p>
+          <p className="mt-1 text-xs text-slate-500">Try widening the evidence tier or clearing the search term.</p>
+        </Card>
+      )}
+    </div>
+  );
+}
+
+/* ============================================================
+   VIEW 2 — DEEP DIVE DRAWER
+   ============================================================ */
+function DeepDive({ drug, onClose, onShortlist, shortlisted, notes, setNotes, onDins }) {
+  useEffect(() => {
+    const h = e => { if (e.key === "Escape") onClose(); };
+    window.addEventListener("keydown", h);
+    document.body.style.overflow = "hidden";
+    return () => { window.removeEventListener("keydown", h); document.body.style.overflow = ""; };
+  }, [onClose]);
+
+  if (!drug) return null;
+  const score = evidenceScore(drug);
+
+  return (
+    <div className="fixed inset-0 z-50 flex justify-end no-print">
+      <div className="absolute inset-0 bg-slate-900/50 backdrop-blur-sm" onClick={onClose} />
+      <aside className="relative flex h-full w-full max-w-4xl flex-col overflow-hidden bg-slate-50 shadow-2xl dark:bg-slate-950">
+        <header className="flex items-start justify-between gap-3 border-b border-slate-200 bg-white px-5 py-4 dark:border-slate-800 dark:bg-slate-900">
+          <div className="min-w-0">
+            <div className="mb-1 flex flex-wrap items-center gap-1.5">
+              <Badge className={TIER_STYLE[drug.tier]}>{drug.tier}</Badge>
+              <Badge className={BBB_STYLE[drug.bbb]}>BBB {drug.bbb}</Badge>
+              {drug.domains.map(d => <Badge key={d} className={DOMAIN_CHIP[d]}>{d}</Badge>)}
+            </div>
+            <h2 className="truncate text-xl font-bold text-slate-900 dark:text-slate-50">{drug.generic}</h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400">{drug.brands.join(" · ")} · {drug.route}</p>
+          </div>
+          <div className="flex shrink-0 items-center gap-2">
+            <Button size="sm" variant={shortlisted ? "primary" : "default"} onClick={() => onShortlist(drug.id)}>
+              <Icon name={shortlisted ? "bookmark-check" : "bookmark-plus"} size={13} />
+              {shortlisted ? "On list" : "Add to discussion list"}
+            </Button>
+            <Button size="sm" variant="ghost" onClick={onClose}><Icon name="x" size={16} /></Button>
+          </div>
+        </header>
+
+        <div className="flex-1 space-y-5 overflow-y-auto scrollbar-thin p-5">
+          {/* Live lookups */}
+          <section>
+            <SectionTitle icon="satellite-dish" sub="Queried live when the page opens. Note that the embedded claude.ai viewer blocks cross-origin requests, so these panels fall back to the pre-seeded reference there; open the page in its own browser tab for live data.">
+              Live regulatory &amp; trial lookup
+            </SectionTitle>
+            <LiveLookupBar drug={drug} onDins={onDins} />
+          </section>
+
+          {/* Side by side */}
+          <section>
+            <SectionTitle icon="arrow-left-right">Original purpose vs. potential MS mechanism</SectionTitle>
+            <div className="grid gap-3 md:grid-cols-2">
+              <Card className="border-slate-300 p-4 dark:border-slate-700">
+                <div className="mb-2 flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-slate-500">
+                  <Icon name="pill" size={13} />Original approved purpose
+                </div>
+                <p className="mb-2 text-[13px] font-semibold text-slate-800 dark:text-slate-100">{drug.originalClass}</p>
+                <p className="mb-3 text-[13px] leading-relaxed text-slate-600 dark:text-slate-300">{drug.originalIndication}</p>
+                <div className="rounded-lg bg-slate-100 p-2.5 text-[12px] leading-relaxed text-slate-600 dark:bg-slate-800/70 dark:text-slate-300">
+                  <span className="font-semibold">How it works for that: </span>{drug.originalMechanism}
+                </div>
+              </Card>
+              <Card className="border-indigo-300 bg-indigo-50/40 p-4 dark:border-indigo-800 dark:bg-indigo-500/5">
+                <div className="mb-2 flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-indigo-600 dark:text-indigo-400">
+                  <Icon name="brain" size={13} />Potential MS mechanism of action
+                </div>
+                <p className="mb-2 text-[13px] font-semibold text-indigo-900 dark:text-indigo-200">{drug.msBenefit}</p>
+                <p className="text-[13px] leading-relaxed text-slate-700 dark:text-slate-300">{drug.msMechanism}</p>
+              </Card>
+            </div>
+          </section>
+
+          {/* Diagram */}
+          <section>
+            <SectionTitle icon="workflow">CNS pathway diagram</SectionTitle>
+            <Card className="overflow-hidden p-3 text-slate-700 dark:text-slate-300">
+              <MechanismDiagram type={drug.diagram} drug={drug.generic.split(" ")[0]} />
+            </Card>
+          </section>
+
+          {/* Evidence */}
+          <section>
+            <SectionTitle icon="bar-chart-3">Evidence profile</SectionTitle>
+            <Card className="p-4">
+              <div className="mb-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
+                {[
+                  ["Evidence score", score + " / 100", scoreBand(score).cls],
+                  ["Furthest phase", drug.phase, ""],
+                  ["Largest cohort", drug.sampleSize ? drug.sampleSize + " participants" : "Not trial-defined", ""],
+                  ["Trial safety score", drug.safetyScore + " / 100", ""],
+                ].map(([k, v, cls], i) => (
+                  <div key={i} className="rounded-lg bg-slate-100 p-2.5 dark:bg-slate-800/70">
+                    <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">{k}</div>
+                    <div className={"mt-0.5 text-[13px] font-bold " + (cls || "text-slate-800 dark:text-slate-100")}>{v}</div>
+                  </div>
+                ))}
+              </div>
+              <ScoreBar value={score} />
+              <p className="mt-3 rounded-lg bg-amber-50 p-2.5 text-[12px] leading-relaxed text-amber-900 ring-1 ring-amber-200 dark:bg-amber-500/10 dark:text-amber-200 dark:ring-amber-500/30">
+                <span className="font-bold">Interpretation: </span>{drug.evidenceNote}
+              </p>
+              <div className="mt-3">
+                <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-400">Seeded reference trials</div>
+                <ul className="space-y-1">
+                  {drug.trials.map(t => (
+                    <li key={t.nct} className="flex items-start gap-2 text-[12px]">
+                      <a href={"https://clinicaltrials.gov/study/" + t.nct} target="_blank" rel="noopener noreferrer"
+                        className="shrink-0 font-mono text-[11px] font-semibold text-indigo-600 underline dark:text-indigo-300">{t.nct}</a>
+                      <span className="text-slate-600 dark:text-slate-300">{t.title} <span className="text-slate-400">({t.phase} · {t.status})</span></span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            </Card>
+          </section>
+
+          {/* Risk matrix */}
+          <section>
+            <SectionTitle icon="shield-alert">Safety &amp; MS-specific risk matrix</SectionTitle>
+            <div className="grid gap-3 md:grid-cols-2">
+              <Card className="p-4">
+                <div className="mb-2 flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-slate-500"><Icon name="clipboard-list" size={13} />Dosing considerations</div>
+                <p className="text-[12px] leading-relaxed text-slate-700 dark:text-slate-300">{drug.dosing}</p>
+                <div className="mt-3 flex flex-wrap gap-1.5">
+                  <Badge className={BBB_STYLE[drug.bbb]}>CNS penetration: {drug.bbb}</Badge>
+                  <Badge className="bg-slate-100 text-slate-700 ring-slate-400/30 dark:bg-slate-800 dark:text-slate-300 dark:ring-slate-600">{drug.route}</Badge>
+                </div>
+              </Card>
+              <Card className="p-4">
+                <div className="mb-2 flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-rose-600 dark:text-rose-400"><Icon name="alert-triangle" size={13} />Key drug–drug interactions</div>
+                <ul className="space-y-1.5">
+                  {drug.interactions.map((x, i) => (
+                    <li key={i} className="flex gap-2 text-[12px] leading-relaxed text-slate-700 dark:text-slate-300">
+                      <Icon name="dot" size={14} className="mt-0.5 shrink-0 text-rose-500" />{x}
+                    </li>
+                  ))}
+                </ul>
+              </Card>
+              <Card className="p-4 md:col-span-2">
+                <div className="mb-2 flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-amber-600 dark:text-amber-400"><Icon name="activity" size={13} />Known tolerability issues in an MS population</div>
+                <div className="grid gap-1.5 sm:grid-cols-2">
+                  {drug.tolerability.map((x, i) => (
+                    <div key={i} className="flex gap-2 rounded-lg bg-amber-50/70 p-2 text-[12px] leading-relaxed text-amber-900 dark:bg-amber-500/10 dark:text-amber-200">
+                      <Icon name="triangle-alert" size={13} className="mt-0.5 shrink-0" />{x}
+                    </div>
+                  ))}
+                </div>
+              </Card>
+            </div>
+          </section>
+
+          {/* Notes */}
+          <section>
+            <SectionTitle icon="pencil-line" sub="Saved locally in this browser only.">Your notes &amp; questions for this drug</SectionTitle>
+            <textarea rows={4} value={notes[drug.id] || ""} onChange={e => setNotes(n => ({ ...n, [drug.id]: e.target.value }))}
+              placeholder="e.g. Ask whether the anticholinergic load is a problem alongside my bladder medication…"
+              className="w-full rounded-lg border border-slate-300 bg-white p-3 text-sm placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500 dark:border-slate-700 dark:bg-slate-900 dark:placeholder:text-slate-500" />
+          </section>
+        </div>
+      </aside>
+    </div>
+  );
+}
+
+/* ============================================================
+   VIEW 3 — COMPARISON MATRIX
+   ============================================================ */
+function CompareView({ drugs, compare, toggleCompare, onOpen }) {
+  const [sort, setSort] = useState({ key: "score", dir: "desc" });
+  const selected = drugs.filter(d => compare.includes(d.id));
+
+  const COLS = [
+    { key: "generic", label: "Medicine", get: d => d.generic },
+    { key: "originalIndication", label: "Original indication", get: d => d.originalClass },
+    { key: "domains", label: "Target MS symptom", get: d => d.domains.join(", ") },
+    { key: "route", label: "Route of administration", get: d => d.route },
+    { key: "tier", label: "Evidence level", get: d => d.tier },
+    { key: "bbb", label: "BBB penetration", get: d => d.bbb },
+    { key: "safetyScore", label: "Trial safety score", get: d => d.safetyScore },
+    { key: "canada", label: "Canadian availability", get: d => d.canada },
+    { key: "score", label: "Evidence score", get: d => evidenceScore(d) },
+  ];
+
+  const rows = useMemo(() => {
+    const col = COLS.find(c => c.key === sort.key) || COLS[0];
+    const arr = [...selected].sort((a, b) => {
+      const av = col.get(a), bv = col.get(b);
+      const cmp = typeof av === "number" && typeof bv === "number" ? av - bv : String(av).localeCompare(String(bv));
+      return sort.dir === "asc" ? cmp : -cmp;
+    });
+    return arr;
+  }, [selected, sort]);
+
+  const toggleSort = k => setSort(s => s.key === k ? { key: k, dir: s.dir === "asc" ? "desc" : "asc" } : { key: k, dir: "desc" });
+
+  return (
+    <div>
+      <Card className="mb-5 p-4">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-sm font-bold text-slate-800 dark:text-slate-100">Comparison matrix</h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400">Select up to four repurposed medicines. Click any column header to sort.</p>
+          </div>
+          <Badge className={compare.length >= 4
+            ? "bg-amber-100 text-amber-800 ring-amber-600/20 dark:bg-amber-500/10 dark:text-amber-300 dark:ring-amber-400/30"
+            : "bg-slate-100 text-slate-600 ring-slate-400/30 dark:bg-slate-800 dark:text-slate-300 dark:ring-slate-600"}>
+            {compare.length} / 4 selected
+          </Badge>
+        </div>
+        <div className="flex flex-wrap gap-1.5">
+          {drugs.map(d => {
+            const on = compare.includes(d.id);
+            return (
+              <button key={d.id} onClick={() => toggleCompare(d.id)} disabled={!on && compare.length >= 4}
+                className={"rounded-full px-2.5 py-1 text-[11px] font-medium ring-1 ring-inset transition disabled:opacity-35 " + (on
+                  ? "bg-indigo-600 text-white ring-indigo-600"
+                  : "bg-white text-slate-600 ring-slate-300 hover:bg-slate-50 dark:bg-slate-800 dark:text-slate-300 dark:ring-slate-700")}>
+                {on && <Icon name="check" size={10} className="mr-1" />}{d.generic.split(" ")[0]}
+              </button>
+            );
+          })}
+        </div>
+      </Card>
+
+      {selected.length === 0 ? (
+        <Card className="p-10 text-center">
+          <Icon name="columns-3" size={28} className="mx-auto mb-3 text-slate-300 dark:text-slate-600" />
+          <p className="text-sm font-semibold">Nothing selected yet</p>
+          <p className="mt-1 text-xs text-slate-500">Pick medicines above, or use the Compare button on any card in the Explorer.</p>
+        </Card>
+      ) : (
+        <Card className="overflow-hidden">
+          <div className="overflow-x-auto scrollbar-thin">
+            <table className="w-full min-w-[920px] border-collapse text-left">
+              <thead>
+                <tr className="bg-slate-100 dark:bg-slate-800/80">
+                  {COLS.map(c => (
+                    <th key={c.key} onClick={() => toggleSort(c.key)}
+                      className="cursor-pointer select-none whitespace-nowrap border-b border-slate-200 px-3 py-2.5 text-[11px] font-bold uppercase tracking-wide text-slate-500 hover:text-indigo-600 dark:border-slate-700 dark:text-slate-400">
+                      <span className="inline-flex items-center gap-1">
+                        {c.label}
+                        <Icon name={sort.key === c.key ? (sort.dir === "asc" ? "chevron-up" : "chevron-down") : "chevrons-up-down"}
+                          size={11} className={sort.key === c.key ? "text-indigo-600" : "text-slate-300"} />
+                      </span>
+                    </th>
+                  ))}
+                  <th className="border-b border-slate-200 px-3 py-2.5 dark:border-slate-700" />
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map(d => {
+                  const sc = evidenceScore(d);
+                  return (
+                    <tr key={d.id} className="border-b border-slate-100 align-top last:border-0 hover:bg-indigo-50/40 dark:border-slate-800 dark:hover:bg-indigo-500/5">
+                      <td className="px-3 py-3">
+                        <div className="text-[13px] font-bold text-slate-900 dark:text-slate-50">{d.generic}</div>
+                        <div className="text-[11px] text-slate-500">{d.brands[0]}</div>
+                      </td>
+                      <td className="max-w-[220px] px-3 py-3 text-[12px] text-slate-600 dark:text-slate-300">{d.originalClass}</td>
+                      <td className="px-3 py-3">
+                        <div className="flex flex-wrap gap-1">{d.domains.map(x => <Badge key={x} className={DOMAIN_CHIP[x]}>{x}</Badge>)}</div>
+                      </td>
+                      <td className="max-w-[170px] px-3 py-3 text-[12px] text-slate-600 dark:text-slate-300">{d.route}</td>
+                      <td className="px-3 py-3"><Badge className={TIER_STYLE[d.tier]}>{d.tier}</Badge></td>
+                      <td className="px-3 py-3"><Badge className={BBB_STYLE[d.bbb]}>{d.bbb}</Badge></td>
+                      <td className="px-3 py-3">
+                        <div className="w-24"><ScoreBar value={d.safetyScore} /></div>
+                      </td>
+                      <td className="max-w-[200px] px-3 py-3 text-[12px] text-slate-600 dark:text-slate-300">{d.canada}</td>
+                      <td className="px-3 py-3">
+                        <div className="w-24"><ScoreBar value={sc} /></div>
+                      </td>
+                      <td className="px-3 py-3 text-right">
+                        <div className="flex flex-col items-end gap-1">
+                          <Button size="sm" variant="ghost" onClick={() => onOpen(d.id)}><Icon name="microscope" size={12} /></Button>
+                          <Button size="sm" variant="ghost" onClick={() => toggleCompare(d.id)}><Icon name="x" size={12} /></Button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </Card>
+      )}
+    </div>
+  );
+}
+
+/* ============================================================
+   VIEW 4 — CANDIDATE EVALUATOR
+   ============================================================ */
+const CRITERIA = [
+  { key: "efficacy", label: "Scientific rationale & preclinical/clinical efficacy", icon: "flask-conical",
+    hints: ["0 — No credible mechanism or only in-vitro hints", "1 — Coherent mechanism with animal or small human data", "2 — Randomised human evidence on a meaningful endpoint"] },
+  { key: "bbb", label: "Blood–brain barrier penetration", icon: "brain",
+    hints: ["0 — Essentially excluded from the CNS", "1 — Partial or inflammation-dependent entry", "2 — Reliable CNS exposure at therapeutic doses"] },
+  { key: "safety", label: "Safety & drug–drug interaction profile", icon: "shield",
+    hints: ["0 — Serious toxicity or dangerous DMT interaction", "1 — Manageable risks requiring monitoring", "2 — Long, reassuring safety record and few interactions"] },
+  { key: "admin", label: "Administration acceptability / pill burden", icon: "pill",
+    hints: ["0 — Infusion, injection, or heavy monitoring burden", "1 — Multiple daily oral doses or food/timing rules", "2 — Simple once- or twice-daily oral dosing"] },
+];
+
+function Scatter({ points, active }) {
+  const W = 560, H = 420, pad = 56;
+  const x = v => pad + (v / 2) * (W - pad * 2);
+  const y = v => H - pad - (v / 2) * (H - pad * 2);
+  return (
+    <svg viewBox={"0 0 " + W + " " + H} className="w-full" role="img" aria-label="Efficacy potential versus safety profile">
+      <rect x={pad} y={pad} width={(W - pad * 2) / 2} height={(H - pad * 2) / 2} fill="#dcfce7" opacity=".55" />
+      <rect x={pad + (W - pad * 2) / 2} y={pad} width={(W - pad * 2) / 2} height={(H - pad * 2) / 2} fill="#bbf7d0" opacity=".8" />
+      <rect x={pad} y={pad + (H - pad * 2) / 2} width={(W - pad * 2) / 2} height={(H - pad * 2) / 2} fill="#fee2e2" opacity=".5" />
+      <rect x={pad + (W - pad * 2) / 2} y={pad + (H - pad * 2) / 2} width={(W - pad * 2) / 2} height={(H - pad * 2) / 2} fill="#fef3c7" opacity=".6" />
+      <text x={pad + 10} y={pad + 18} fontSize="10" fontWeight="700" fill="#166534">SAFE BUT UNPROVEN</text>
+      <text x={W - pad - 10} y={pad + 18} fontSize="10" fontWeight="700" fill="#166534" textAnchor="end">PRIORITY QUADRANT</text>
+      <text x={pad + 10} y={H - pad - 8} fontSize="10" fontWeight="700" fill="#991b1b">DEPRIORITISE</text>
+      <text x={W - pad - 10} y={H - pad - 8} fontSize="10" fontWeight="700" fill="#92400e" textAnchor="end">PROMISING BUT RISKY</text>
+      <line x1={pad} y1={H - pad} x2={W - pad} y2={H - pad} stroke="#64748b" strokeWidth="1.5" />
+      <line x1={pad} y1={pad} x2={pad} y2={H - pad} stroke="#64748b" strokeWidth="1.5" />
+      <line x1={pad + (W - pad * 2) / 2} y1={pad} x2={pad + (W - pad * 2) / 2} y2={H - pad} stroke="#94a3b8" strokeDasharray="4 4" />
+      <line x1={pad} y1={pad + (H - pad * 2) / 2} x2={W - pad} y2={pad + (H - pad * 2) / 2} stroke="#94a3b8" strokeDasharray="4 4" />
+      <text x={W / 2} y={H - 14} textAnchor="middle" fontSize="12" fontWeight="700" fill="currentColor">Efficacy potential →</text>
+      <text x={16} y={H / 2} textAnchor="middle" fontSize="12" fontWeight="700" fill="currentColor" transform={"rotate(-90 16 " + H / 2 + ")"}>Safety profile →</text>
+      {[0, 1, 2].map(v => (
+        <g key={v}>
+          <text x={x(v)} y={H - pad + 16} textAnchor="middle" fontSize="10" fill="#94a3b8">{v}</text>
+          <text x={pad - 10} y={y(v) + 4} textAnchor="end" fontSize="10" fill="#94a3b8">{v}</text>
+        </g>
+      ))}
+      {points.map((p, i) => {
+        const isActive = p.id === active;
+        const jx = x(p.efficacy) + ((i % 3) - 1) * 6;
+        const jy = y(p.safety) + ((i % 2) ? 6 : -6);
+        return (
+          <g key={p.id + i}>
+            <circle cx={jx} cy={jy} r={isActive ? 11 : 6}
+              fill={isActive ? "#4f46e5" : (p.custom ? "#0d9488" : "#94a3b8")}
+              stroke="#fff" strokeWidth={isActive ? 3 : 1.5} opacity={isActive ? 1 : .8}>
+              <title>{p.name + " — efficacy " + p.efficacy + ", safety " + p.safety}</title>
+            </circle>
+            {isActive && <text x={jx} y={jy - 18} textAnchor="middle" fontSize="11" fontWeight="700" fill="#4f46e5">{p.name}</text>}
+          </g>
+        );
+      })}
+    </svg>
+  );
+}
+
+function EvaluatorView({ drugs, scores, setScores, customs, setCustoms }) {
+  const [targetId, setTargetId] = useState(drugs[0] ? drugs[0].id : "");
+  const [newName, setNewName] = useState("");
+  const [newClass, setNewClass] = useState("");
+
+  const all = useMemo(() => [...drugs, ...customs], [drugs, customs]);
+  const target = all.find(d => d.id === targetId) || all[0];
+  const tid = target ? target.id : "";
+
+  const defaults = useCallback((d) => {
+    if (!d) return { efficacy: 1, bbb: 1, safety: 1, admin: 1 };
+    if (d.custom) return { efficacy: 1, bbb: 1, safety: 1, admin: 1 };
+    const eff = d.tier === "Phase III / Approved Off-Label" ? 2 : d.tier === "Phase II Clinical Trial" ? 1 : 0;
+    const bbb = d.bbb === "High" ? 2 : d.bbb === "Moderate" ? 1 : 0;
+    const safety = d.safetyScore >= 78 ? 2 : d.safetyScore >= 55 ? 1 : 0;
+    const admin = /pump|infusion/i.test(d.route) ? 0 : /three times|t\.i\.d|titrat/i.test(d.dosing || "") ? 1 : 2;
+    return { efficacy: eff, bbb, safety, admin };
+  }, []);
+
+  const current = scores[tid] || defaults(target);
+  const setCriterion = (k, v) => setScores(s => ({ ...s, [tid]: { ...current, [k]: Number(v) } }));
+  const total = CRITERIA.reduce((a, c) => a + (current[c.key] || 0), 0);
+  const pt = priorityTier(total);
+
+  const points = useMemo(() => all.map(d => {
+    const s = scores[d.id] || defaults(d);
+    return { id: d.id, name: d.generic.split(" ")[0], efficacy: s.efficacy, safety: s.safety, custom: !!d.custom };
+  }), [all, scores, defaults]);
+
+  const addCustom = () => {
+    const name = newName.trim();
+    if (!name) return;
+    const id = "custom-" + name.toLowerCase().replace(/[^a-z0-9]+/g, "-") + "-" + Date.now().toString(36);
+    const entry = {
+      id, custom: true, generic: name, brands: ["custom entry"],
+      originalClass: newClass.trim() || "User-entered candidate",
+      originalIndication: "Entered by the user in the Candidate Evaluator.",
+      originalMechanism: "Not recorded.", msBenefit: "User hypothesis", msMechanism: "Not recorded.",
+      domains: ["Neuroprotection"], tier: "Preclinical / Early Study", phase: "User entry", sampleSize: 0,
+      bbb: "Moderate", safetyScore: 50, route: "Not recorded", canada: "Not verified",
+      dpdQuery: name, fdaQuery: name, trialIntervention: name, diagram: "metabolic",
+      trials: [], dosing: "Not recorded.", interactions: ["Not recorded."], tolerability: ["Not recorded."],
+      evidenceNote: "User-entered candidate — no catalog evidence attached.",
+    };
+    setCustoms(c => [...c, entry]);
+    setScores(s => ({ ...s, [id]: { efficacy: 1, bbb: 1, safety: 1, admin: 1 } }));
+    setTargetId(id);
+    setNewName(""); setNewClass("");
+  };
+
+  return (
+    <div className="grid gap-5 lg:grid-cols-5">
+      <div className="space-y-5 lg:col-span-3">
+        <Card className="p-4">
+          <SectionTitle icon="sliders-horizontal" sub="A standardised four-domain repurposing framework. Each domain scores 0–2, for a maximum composite of 8.">
+            Candidate scoring
+          </SectionTitle>
+          <div className="mb-4">
+            <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wide text-slate-400">Candidate under evaluation</label>
+            <select value={tid} onChange={e => setTargetId(e.target.value)}
+              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950">
+              <optgroup label="Seeded catalog">
+                {drugs.map(d => <option key={d.id} value={d.id}>{d.generic}</option>)}
+              </optgroup>
+              {customs.length > 0 && (
+                <optgroup label="Your custom entries">
+                  {customs.map(d => <option key={d.id} value={d.id}>{d.generic}</option>)}
+                </optgroup>
+              )}
+            </select>
+            {target && !target.custom && (
+              <p className="mt-1.5 text-[11px] text-slate-500 dark:text-slate-400">
+                Sliders are pre-set from catalog data ({target.tier} · BBB {target.bbb}) — move them to record your own judgement.
+              </p>
+            )}
+          </div>
+
+          <div className="space-y-5">
+            {CRITERIA.map(c => {
+              const v = current[c.key] || 0;
+              return (
+                <div key={c.key}>
+                  <div className="mb-1.5 flex items-start justify-between gap-3">
+                    <label className="flex items-start gap-1.5 text-[13px] font-semibold text-slate-700 dark:text-slate-200">
+                      <Icon name={c.icon} size={14} className="mt-0.5 shrink-0 text-indigo-500" />{c.label}
+                    </label>
+                    <span className="shrink-0 rounded-md bg-indigo-600 px-2 py-0.5 text-xs font-bold text-white tabular-nums">{v}</span>
+                  </div>
+                  <input type="range" min="0" max="2" step="1" value={v} onChange={e => setCriterion(c.key, e.target.value)}
+                    className="w-full text-slate-400" />
+                  <div className="mt-1 flex justify-between text-[10px] text-slate-400"><span>0</span><span>1</span><span>2</span></div>
+                  <p className="mt-1 rounded bg-slate-100 px-2 py-1 text-[11px] leading-relaxed text-slate-600 dark:bg-slate-800/70 dark:text-slate-300">{c.hints[v]}</p>
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="mt-5 rounded-xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-700 dark:bg-slate-800/60">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold uppercase tracking-wide text-slate-500">Composite score</span>
+              <span className="text-2xl font-black tabular-nums text-slate-800 dark:text-slate-100">{total}<span className="text-sm font-semibold text-slate-400">/8</span></span>
+            </div>
+            <div className="mt-2 h-2 overflow-hidden rounded-full bg-slate-200 dark:bg-slate-700">
+              <div className={"h-full rounded-full " + pt.cls} style={{ width: (total / 8) * 100 + "%" }} />
+            </div>
+            <div className={"mt-3 inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-bold text-white " + pt.cls}>
+              <Icon name="award" size={13} />{pt.tier}
+            </div>
+            <p className="mt-2 text-[12px] leading-relaxed text-slate-600 dark:text-slate-300">{pt.note}</p>
+          </div>
+        </Card>
+
+        <Card className="p-4">
+          <SectionTitle icon="plus-circle" sub="Custom candidates are saved to this browser's local storage and appear in the scatter plot in teal.">
+            Add a custom candidate
+          </SectionTitle>
+          <div className="flex flex-col gap-2 sm:flex-row">
+            <input value={newName} onChange={e => setNewName(e.target.value)} placeholder="Generic name"
+              onKeyDown={e => e.key === "Enter" && addCustom()}
+              className="flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950" />
+            <input value={newClass} onChange={e => setNewClass(e.target.value)} placeholder="Original approved class (optional)"
+              onKeyDown={e => e.key === "Enter" && addCustom()}
+              className="flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950" />
+            <Button variant="primary" onClick={addCustom} disabled={!newName.trim()}><Icon name="plus" size={14} />Add</Button>
+          </div>
+          {customs.length > 0 && (
+            <ul className="mt-3 space-y-1.5">
+              {customs.map(c => (
+                <li key={c.id} className="flex items-center justify-between gap-2 rounded-lg bg-slate-100 px-2.5 py-1.5 dark:bg-slate-800/70">
+                  <div className="min-w-0">
+                    <div className="truncate text-[13px] font-semibold">{c.generic}</div>
+                    <div className="truncate text-[11px] text-slate-500">{c.originalClass}</div>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1">
+                    <Button size="sm" variant="ghost" onClick={() => setTargetId(c.id)}><Icon name="sliders-horizontal" size={12} /></Button>
+                    <Button size="sm" variant="ghost" onClick={() => {
+                      setCustoms(list => list.filter(x => x.id !== c.id));
+                      setScores(s => { const n = { ...s }; delete n[c.id]; return n; });
+                      if (targetId === c.id) setTargetId(drugs[0].id);
+                    }}><Icon name="trash-2" size={12} className="text-rose-500" /></Button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Card>
+      </div>
+
+      <div className="lg:col-span-2">
+        <Card className="p-4">
+          <SectionTitle icon="scatter-chart" sub="Grey points are catalog candidates at their current scores; teal points are your custom entries. The selected candidate is highlighted.">
+            Efficacy potential vs. safety profile
+          </SectionTitle>
+          <Scatter points={points} active={tid} />
+          <div className="mt-3 grid grid-cols-2 gap-2 text-[11px]">
+            {[["Priority quadrant", "High efficacy signal and a tolerable profile — the candidates worth a neurologist's time.", "bg-emerald-100 text-emerald-900 dark:bg-emerald-500/10 dark:text-emerald-200"],
+              ["Promising but risky", "Real signal, but monitoring or interaction burden dominates the decision.", "bg-amber-100 text-amber-900 dark:bg-amber-500/10 dark:text-amber-200"],
+              ["Safe but unproven", "Easy to take, but the evidence does not yet justify expectations.", "bg-emerald-50 text-emerald-900 dark:bg-emerald-500/5 dark:text-emerald-200"],
+              ["Deprioritise", "Neither the evidence nor the safety case supports pursuing it.", "bg-rose-100 text-rose-900 dark:bg-rose-500/10 dark:text-rose-200"]].map(([t, d, cls]) => (
+              <div key={t} className={"rounded-lg p-2 " + cls}>
+                <div className="font-bold">{t}</div>
+                <div className="mt-0.5 leading-snug opacity-90">{d}</div>
+              </div>
+            ))}
+          </div>
+        </Card>
+      </div>
+    </div>
+  );
+}
+
+/* ============================================================
+   VIEW 5 — NEUROLOGIST DISCUSSION BRIEF
+   ============================================================ */
+const QUESTION_BANK = [
+  { icon: "file-check", q: "Off-label eligibility", text: "Is any of these appropriate to prescribe off-label in my case, and what would you need to see before considering it?" },
+  { icon: "git-merge", q: "Interaction with my current DMT", text: "How would each of these interact with my current disease-modifying therapy, and would any of them require pausing or changing it?" },
+  { icon: "stethoscope", q: "Monitoring requirements", text: "What baseline tests and ongoing monitoring (bloods, liver, potassium, ECG, weight, B12) would each require?" },
+  { icon: "flask-conical", q: "Active local trials", text: "Are any of these being studied in a trial I could join, and would you refer me for screening?" },
+  { icon: "target", q: "Realistic expectations", text: "For the symptoms I have listed, what size of benefit is realistic, and how long would we trial it before deciding it is not working?" },
+  { icon: "alert-triangle", q: "Stopping rules", text: "What specific side effects should make me stop immediately and contact you?" },
+  { icon: "layers", q: "Cumulative burden", text: "Looking at everything I already take, does adding any of these create an anticholinergic, sedative, or falls-risk problem?" },
+  { icon: "banknote", q: "Access and coverage", text: "Would this be covered by my provincial or private plan off-label, and if not, what would it cost me?" },
+];
+
+function BriefView({ drugs, shortlist, toggleShortlist, symptoms, setSymptoms, notes, patient, setPatient, scores }) {
+  const items = drugs.filter(d => shortlist.includes(d.id));
+  const [picked, setPicked] = useStored("briefQuestions", QUESTION_BANK.map(q => q.q));
+  const toggleQ = q => setPicked(p => p.includes(q) ? p.filter(x => x !== q) : [...p, q]);
+  const today = new Date().toLocaleDateString(undefined, { year: "numeric", month: "long", day: "numeric" });
+
+  const toggleSymptom = key => setSymptoms(s => s.includes(key) ? s.filter(x => x !== key) : [...s, key]);
+
+  const briefRef = useRef(null);
+  const [copied, setCopied] = useState(false);
+  const [printBlocked, setPrintBlocked] = useState(false);
+
+  // The embedded viewer refuses window.print(); fall back to the copy path.
+  const doPrint = () => {
+    try {
+      if (typeof window.print !== "function") throw new Error("unavailable");
+      window.print();
+      setTimeout(() => {
+        if (!document.visibilityState || document.visibilityState === "visible") setPrintBlocked(true);
+      }, 900);
+    } catch (e) {
+      setPrintBlocked(true);
+    }
+  };
+
+  const doCopy = async () => {
+    const el = briefRef.current;
+    if (!el) return;
+    const text = (el.innerText || "").replace(/\n{3,}/g, "\n\n").trim();
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2500);
+    } catch (e) {
+      setPrintBlocked(true);
+    }
+  };
+
+  return (
+    <div className="grid gap-5 lg:grid-cols-5">
+      <div className="no-print space-y-5 lg:col-span-2">
+        <Card className="p-4">
+          <SectionTitle icon="user-round" sub="Optional. Stored only in this browser; nothing is transmitted anywhere.">Visit details</SectionTitle>
+          <div className="space-y-2">
+            <input value={patient.name} onChange={e => setPatient(p => ({ ...p, name: e.target.value }))} placeholder="Your name or initials"
+              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950" />
+            <input value={patient.clinician} onChange={e => setPatient(p => ({ ...p, clinician: e.target.value }))} placeholder="Neurologist / clinic"
+              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950" />
+            <input value={patient.dmt} onChange={e => setPatient(p => ({ ...p, dmt: e.target.value }))} placeholder="Current DMT and other medications"
+              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950" />
+          </div>
+        </Card>
+
+        <Card className="p-4">
+          <SectionTitle icon="target">Symptoms I want to target</SectionTitle>
+          <div className="flex flex-wrap gap-1.5">
+            {DOMAINS.map(d => (
+              <button key={d.key} onClick={() => toggleSymptom(d.key)}
+                className={"rounded-full px-2.5 py-1 text-[11px] font-medium ring-1 ring-inset transition " + (symptoms.includes(d.key)
+                  ? "bg-indigo-600 text-white ring-indigo-600"
+                  : "bg-white text-slate-600 ring-slate-300 hover:bg-slate-50 dark:bg-slate-800 dark:text-slate-300 dark:ring-slate-700")}>
+                {symptoms.includes(d.key) && <Icon name="check" size={10} className="mr-1" />}{d.label}
+              </button>
+            ))}
+          </div>
+        </Card>
+
+        <Card className="p-4">
+          <SectionTitle icon="list-checks">Questions to include</SectionTitle>
+          <div className="space-y-1.5">
+            {QUESTION_BANK.map(q => (
+              <label key={q.q} className="flex cursor-pointer items-start gap-2 rounded-lg p-1.5 hover:bg-slate-100 dark:hover:bg-slate-800">
+                <input type="checkbox" checked={picked.includes(q.q)} onChange={() => toggleQ(q.q)}
+                  className="mt-0.5 h-4 w-4 shrink-0 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500" />
+                <span className="text-[12px] leading-snug">
+                  <span className="font-semibold">{q.q}</span>
+                  <span className="block text-slate-500 dark:text-slate-400">{q.text}</span>
+                </span>
+              </label>
+            ))}
+          </div>
+        </Card>
+
+        <div className="space-y-2">
+          <Button variant="primary" size="lg" className="w-full" disabled={items.length === 0} onClick={doPrint}>
+            <Icon name="printer" size={15} />Print / save the brief as PDF
+          </Button>
+          <Button size="lg" className="w-full" disabled={items.length === 0} onClick={doCopy}>
+            <Icon name={copied ? "check" : "copy"} size={15} />{copied ? "Brief copied to clipboard" : "Copy the brief as text"}
+          </Button>
+          {printBlocked && (
+            <p className="rounded-lg bg-amber-50 p-2 text-[11px] leading-relaxed text-amber-900 ring-1 ring-amber-200 dark:bg-amber-500/10 dark:text-amber-200 dark:ring-amber-500/30">
+              This viewer blocks the print dialog. Use <span className="font-semibold">Copy the brief as text</span> and paste it
+              into a document, or open the page in its own browser tab to print.
+            </p>
+          )}
+          {items.length === 0 && (
+            <p className="text-center text-xs text-slate-500">Add at least one medicine to your discussion list from the Explorer first.</p>
+          )}
+        </div>
+      </div>
+
+      <div className="lg:col-span-3">
+        <Card className="print-area p-6 md:p-8" ref={briefRef}>
+          <header className="mb-5 border-b-2 border-slate-800 pb-4 dark:border-slate-200">
+            <h1 className="text-xl font-black tracking-tight text-slate-900 dark:text-slate-50">Neurologist Discussion Brief</h1>
+            <p className="text-sm font-semibold text-indigo-600 dark:text-indigo-400">Repurposed &amp; off-label medicines in multiple sclerosis</p>
+            <div className="mt-2 grid gap-x-6 gap-y-1 text-[12px] text-slate-600 sm:grid-cols-2 dark:text-slate-400">
+              <p><span className="font-semibold">Prepared:</span> {today}</p>
+              <p><span className="font-semibold">Prepared by:</span> {patient.name || "—"}</p>
+              <p><span className="font-semibold">For:</span> {patient.clinician || "—"}</p>
+              <p><span className="font-semibold">Current therapy:</span> {patient.dmt || "—"}</p>
+            </div>
+          </header>
+
+          <section className="print-break mb-5">
+            <h2 className="mb-2 text-[13px] font-bold uppercase tracking-wide text-slate-700 dark:text-slate-200">1. Symptoms I am trying to address</h2>
+            {symptoms.length ? (
+              <ul className="ml-4 list-disc space-y-0.5 text-[13px] text-slate-700 dark:text-slate-300">
+                {symptoms.map(s => <li key={s}>{(DOMAINS.find(d => d.key === s) || {}).label}</li>)}
+              </ul>
+            ) : <p className="text-[13px] italic text-slate-400">No targets selected.</p>}
+          </section>
+
+          <section className="mb-5">
+            <h2 className="mb-2 text-[13px] font-bold uppercase tracking-wide text-slate-700 dark:text-slate-200">2. Medicines I would like to discuss</h2>
+            {items.length === 0 && <p className="text-[13px] italic text-slate-400">Your discussion list is empty.</p>}
+            <div className="space-y-3">
+              {items.map((d, i) => {
+                const sc = scores[d.id];
+                return (
+                  <div key={d.id} className="print-break rounded-lg border border-slate-300 p-3 dark:border-slate-700">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <h3 className="text-[14px] font-bold text-slate-900 dark:text-slate-50">{i + 1}. {d.generic}</h3>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400">{d.brands.join(" · ")} · {d.route}</p>
+                      </div>
+                      <button onClick={() => toggleShortlist(d.id)} className="no-print shrink-0 text-slate-400 hover:text-rose-500"><Icon name="x" size={14} /></button>
+                    </div>
+                    <dl className="mt-2 grid gap-x-4 gap-y-1 text-[12px] sm:grid-cols-2">
+                      <div><dt className="font-semibold text-slate-500">Approved for</dt><dd className="text-slate-700 dark:text-slate-300">{d.originalClass}</dd></div>
+                      <div><dt className="font-semibold text-slate-500">Why it is of interest in MS</dt><dd className="text-slate-700 dark:text-slate-300">{d.msBenefit}</dd></div>
+                      <div><dt className="font-semibold text-slate-500">Evidence level</dt><dd className="text-slate-700 dark:text-slate-300">{d.tier} — {d.phase}</dd></div>
+                      <div><dt className="font-semibold text-slate-500">Canadian availability</dt><dd className="text-slate-700 dark:text-slate-300">{d.canada}</dd></div>
+                      <div className="sm:col-span-2"><dt className="font-semibold text-slate-500">Main interaction / monitoring concerns</dt>
+                        <dd className="text-slate-700 dark:text-slate-300">{d.interactions.slice(0, 2).join("; ")}</dd></div>
+                      <div className="sm:col-span-2"><dt className="font-semibold text-slate-500">Reference trial identifiers</dt>
+                        <dd className="font-mono text-[11px] text-slate-700 dark:text-slate-300">{d.trials.length ? d.trials.map(t => t.nct).join(", ") : "—"}</dd></div>
+                      {sc && (
+                        <div className="sm:col-span-2"><dt className="font-semibold text-slate-500">My evaluator score</dt>
+                          <dd className="text-slate-700 dark:text-slate-300">
+                            {(sc.efficacy + sc.bbb + sc.safety + sc.admin)}/8 — {priorityTier(sc.efficacy + sc.bbb + sc.safety + sc.admin).tier}
+                          </dd></div>
+                      )}
+                    </dl>
+                    {notes[d.id] && (
+                      <p className="mt-2 rounded bg-slate-100 p-2 text-[12px] italic text-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                        <span className="font-semibold not-italic">My note: </span>{notes[d.id]}
+                      </p>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+
+          <section className="print-break mb-5">
+            <h2 className="mb-2 text-[13px] font-bold uppercase tracking-wide text-slate-700 dark:text-slate-200">3. Questions for my neurologist</h2>
+            <ol className="ml-4 list-decimal space-y-1.5 text-[13px] text-slate-700 dark:text-slate-300">
+              {QUESTION_BANK.filter(q => picked.includes(q.q)).map(q => (
+                <li key={q.q}><span className="font-semibold">{q.q}:</span> {q.text}</li>
+              ))}
+            </ol>
+            {picked.length === 0 && <p className="text-[13px] italic text-slate-400">No questions selected.</p>}
+          </section>
+
+          <section className="print-break mb-5">
+            <h2 className="mb-2 text-[13px] font-bold uppercase tracking-wide text-slate-700 dark:text-slate-200">4. Space for my neurologist's answers</h2>
+            <div className="space-y-3">
+              {[0, 1, 2, 3].map(i => <div key={i} className="h-7 border-b border-dashed border-slate-300 dark:border-slate-700" />)}
+            </div>
+          </section>
+
+          <footer className="border-t border-slate-300 pt-3 text-[11px] leading-relaxed text-slate-500 dark:border-slate-700 dark:text-slate-400">
+            <p className="font-semibold text-slate-700 dark:text-slate-300">Important</p>
+            <p className="mt-1">
+              This brief was generated by MS RepurposeLab, an educational tool that aggregates publicly available
+              research and regulatory data. It is not medical advice, not a prescription, and not a recommendation
+              that any medicine listed is safe or effective for the person named. Repurposed and off-label medicines
+              must only be taken under the supervision of a qualified clinician or within a registered clinical trial.
+              Trial identifiers should be re-verified against ClinicalTrials.gov, and Canadian product status against
+              the Health Canada Drug Product Database, before any decision is made.
+            </p>
+          </footer>
+        </Card>
+      </div>
+    </div>
+  );
+}
+
+/* ============================================================
+   DISCLAIMER
+   ============================================================ */
+function Disclaimer({ collapsed, setCollapsed }) {
+  return (
+    <div className="no-print border-b border-amber-200 bg-amber-50 dark:border-amber-500/30 dark:bg-amber-500/10">
+      <div className="mx-auto max-w-[1500px] px-4 py-2">
+        <div className="flex items-start gap-2">
+          <Icon name="triangle-alert" size={15} className="mt-0.5 shrink-0 text-amber-600 dark:text-amber-400" />
+          <div className="min-w-0 flex-1 text-[12px] leading-relaxed text-amber-900 dark:text-amber-200">
+            <span className="font-bold">Academic &amp; medical research disclaimer. </span>
+            {collapsed ? (
+              <span>Educational aggregation of public research — not medical advice.</span>
+            ) : (
+              <span>
+                MS RepurposeLab aggregates publicly available research, regulatory and clinical-trial data for
+                informational and neurologist-discussion purposes only. It is <span className="font-semibold">not medical advice</span>,
+                does not establish a clinician–patient relationship, and must not be used to start, stop or change any
+                treatment. Repurposed and off-label medicines may only be taken under medical supervision or inside a
+                registered clinical trial. Evidence scores are a comparative heuristic defined by this tool, not a
+                validated clinical instrument. Always verify data against the primary sources before acting on it.
+              </span>
+            )}
+          </div>
+          <button onClick={() => setCollapsed(!collapsed)}
+            className="shrink-0 rounded px-1.5 py-0.5 text-[11px] font-semibold text-amber-700 hover:bg-amber-100 dark:text-amber-300 dark:hover:bg-amber-500/20">
+            {collapsed ? "Read in full" : "Collapse"}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ============================================================
+   APP
+   ============================================================ */
+const TABS = [
+  { key: "explorer", label: "Repurposed Explorer", icon: "layout-grid" },
+  { key: "deep", label: "Drug Deep-Dive", icon: "microscope" },
+  { key: "compare", label: "Comparison Matrix", icon: "columns-3" },
+  { key: "evaluator", label: "Candidate Evaluator", icon: "sliders-horizontal" },
+  { key: "brief", label: "Discussion Brief", icon: "clipboard-list" },
+];
+
+function App() {
+  const [dark, setDark] = useStored("theme", false);
+  const [tab, setTab] = useStored("tab", "explorer");
+  const [openId, setOpenId] = useState(null);
+  const [lastOpened, setLastOpened] = useStored("lastOpened", CATALOG[0].id);
+  const [shortlist, setShortlist] = useStored("shortlist", []);
+  const [compare, setCompare] = useStored("compare", ["clemastine", "metformin", "simvastatin"]);
+  const [scores, setScores] = useStored("scores", {});
+  const [customs, setCustoms] = useStored("customs", []);
+  const [notes, setNotes] = useStored("notes", {});
+  const [symptoms, setSymptoms] = useStored("symptoms", ["Fatigue", "Remyelination"]);
+  const [patient, setPatient] = useStored("patient", { name: "", clinician: "", dmt: "" });
+  const [discCollapsed, setDiscCollapsed] = useStored("discCollapsed", false);
+  const [filters, setFilters] = useState({ q: "", domain: "all", cls: "all", tier: "all", sort: "score" });
+  const [dinIndex, setDinIndex] = useStored("dinIndex", {});
+  const recordDins = useCallback((id, dins) => {
+    setDinIndex(prev => {
+      const existing = prev[id] || [];
+      if (existing.length === dins.length && existing.every((v, i) => v === dins[i])) return prev;
+      return { ...prev, [id]: dins };
+    });
+  }, [setDinIndex]);
+
+  useEffect(() => {
+    document.documentElement.classList.toggle("dark", !!dark);
+  }, [dark]);
+
+  const toggleShortlist = id => setShortlist(l => l.includes(id) ? l.filter(x => x !== id) : [...l, id]);
+  const toggleCompare = id => setCompare(l => l.includes(id) ? l.filter(x => x !== id) : (l.length >= 4 ? l : [...l, id]));
+
+  const openDrug = id => { setOpenId(id); setLastOpened(id); };
+  const drug = CATALOG.find(d => d.id === openId) || null;
+  const deepTarget = CATALOG.find(d => d.id === lastOpened) || CATALOG[0];
+
+  return (
+    <div className="min-h-full">
+      {/* Header */}
+      <header className="no-print sticky top-0 z-40 border-b border-slate-200 bg-white/90 backdrop-blur dark:border-slate-800 dark:bg-slate-950/90">
+        <div className="mx-auto flex max-w-[1500px] items-center gap-3 px-4 py-3">
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-indigo-600 to-violet-600 text-white shadow-sm">
+            <Icon name="brain-circuit" size={19} />
+          </div>
+          <div className="min-w-0 flex-1">
+            <h1 className="truncate text-[15px] font-black leading-tight tracking-tight text-slate-900 dark:text-slate-50">
+              MS RepurposeLab
+            </h1>
+            <p className="truncate text-[11px] text-slate-500 dark:text-slate-400">Off-Label &amp; Repurposed Medicine Explorer · drug repositioning for multiple sclerosis</p>
+          </div>
+          <div className="flex shrink-0 items-center gap-2">
+            <Badge className="hidden bg-indigo-50 text-indigo-700 ring-indigo-600/20 sm:inline-flex dark:bg-indigo-500/10 dark:text-indigo-300 dark:ring-indigo-400/30">
+              <Icon name="database" size={11} />{CATALOG.length} candidates
+            </Badge>
+            <Button size="sm" variant="default" onClick={() => setTab("brief")} title="Discussion list">
+              <Icon name="bookmark" size={13} />
+              <span className="tabular-nums">{shortlist.length}</span>
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => setDark(!dark)} title="Toggle dark mode">
+              <Icon name={dark ? "sun" : "moon"} size={15} />
+            </Button>
+          </div>
+        </div>
+
+        <nav className="mx-auto max-w-[1500px] overflow-x-auto px-2 scrollbar-thin">
+          <div className="flex gap-1 pb-1">
+            {TABS.map(t => (
+              <button key={t.key} onClick={() => setTab(t.key)}
+                className={"flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-t-lg border-b-2 px-3 py-2 text-[13px] font-semibold transition " + (tab === t.key
+                  ? "border-indigo-600 text-indigo-700 dark:text-indigo-300"
+                  : "border-transparent text-slate-500 hover:border-slate-300 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200")}>
+                <Icon name={t.icon} size={14} />{t.label}
+              </button>
+            ))}
+          </div>
+        </nav>
+      </header>
+
+      <Disclaimer collapsed={discCollapsed} setCollapsed={setDiscCollapsed} />
+
+      <main className="mx-auto max-w-[1500px] px-4 py-6">
+        {tab === "explorer" && (
+          <ExplorerView drugs={CATALOG} filters={filters} setFilters={setFilters} onOpen={openDrug}
+            shortlist={shortlist} toggleShortlist={toggleShortlist}
+            compare={compare} toggleCompare={toggleCompare} dinIndex={dinIndex} />
+        )}
+
+        {tab === "deep" && (
+          <div>
+            <Card className="mb-5 p-4">
+              <SectionTitle icon="microscope" sub="Opens the full drawer with live Health Canada, OpenFDA and ClinicalTrials.gov lookups.">
+                Choose a candidate to examine
+              </SectionTitle>
+              <div className="flex flex-col gap-2 sm:flex-row">
+                <select value={lastOpened} onChange={e => setLastOpened(e.target.value)}
+                  className="flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950">
+                  {CATALOG.map(d => <option key={d.id} value={d.id}>{d.generic} — {d.msBenefit}</option>)}
+                </select>
+                <Button variant="primary" onClick={() => openDrug(lastOpened)}><Icon name="panel-right-open" size={14} />Open deep dive</Button>
+              </div>
+            </Card>
+            <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+              {CATALOG.map(d => (
+                <DrugCard key={d.id} drug={d} onOpen={openDrug}
+                  onShortlist={toggleShortlist} shortlisted={shortlist.includes(d.id)}
+                  onCompare={toggleCompare} inCompare={compare.includes(d.id)} compareFull={compare.length >= 4} />
+              ))}
+            </div>
+          </div>
+        )}
+
+        {tab === "compare" && (
+          <CompareView drugs={CATALOG} compare={compare} toggleCompare={toggleCompare} onOpen={openDrug} />
+        )}
+
+        {tab === "evaluator" && (
+          <EvaluatorView drugs={CATALOG} scores={scores} setScores={setScores} customs={customs} setCustoms={setCustoms} />
+        )}
+
+        {tab === "brief" && (
+          <BriefView drugs={CATALOG} shortlist={shortlist} toggleShortlist={toggleShortlist}
+            symptoms={symptoms} setSymptoms={setSymptoms} notes={notes}
+            patient={patient} setPatient={setPatient} scores={scores} />
+        )}
+      </main>
+
+      <footer className="no-print border-t border-slate-200 bg-white py-5 dark:border-slate-800 dark:bg-slate-900">
+        <div className="mx-auto max-w-[1500px] px-4 text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
+          <p className="mb-1.5 font-semibold text-slate-600 dark:text-slate-300">Data sources</p>
+          <ul className="grid gap-1 sm:grid-cols-3">
+            <li className="flex gap-1.5"><Icon name="maple-leaf" size={12} className="mt-0.5 shrink-0" />Health Canada Drug Product Database — Canadian DINs and approved indications.</li>
+            <li className="flex gap-1.5"><Icon name="shield-alert" size={12} className="mt-0.5 shrink-0" />openFDA Drug Label API — FDA-approved indications, boxed warnings, adverse effects.</li>
+            <li className="flex gap-1.5"><Icon name="flask-conical" size={12} className="mt-0.5 shrink-0" />ClinicalTrials.gov API v2 — registered studies pairing each drug with multiple sclerosis.</li>
+          </ul>
+          <p className="mt-3">
+            Live lookups run in the browser. If an endpoint rate-limits or refuses the cross-origin request, the tool
+            falls back to its pre-seeded local reference and labels the panel accordingly. Shortlists, notes, evaluator
+            scores and custom candidates are stored in this browser's local storage only.
+          </p>
+        </div>
+      </footer>
+
+      {drug && (
+        <DeepDive drug={drug} onClose={() => setOpenId(null)}
+          onShortlist={toggleShortlist} shortlisted={shortlist.includes(drug.id)}
+          notes={notes} setNotes={setNotes} onDins={recordDins} />
+      )}
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById("root")).render(<App />);
+</script>
+</body>
+</html>
