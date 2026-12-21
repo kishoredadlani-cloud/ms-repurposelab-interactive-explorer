@@ -120,6 +120,30 @@ const DOMAIN_CHIP = {
   Spasticity: "bg-teal-50 text-teal-700 ring-teal-600/20 dark:bg-teal-500/10 dark:text-teal-300 dark:ring-teal-400/30",
 };
 
+/* Selector chips in the comparison matrix: a pastel fill with dark text, tinted by
+   the medicine's first MS target domain, so the picker echoes the domain colours. */
+const DOMAIN_PICK = {
+  Remyelination: {
+    on: "bg-violet-200 text-violet-900 ring-violet-400 dark:bg-violet-500/30 dark:text-violet-50 dark:ring-violet-400/60",
+    off: "hover:bg-violet-50 hover:text-violet-800 hover:ring-violet-300 dark:hover:bg-violet-500/15 dark:hover:text-violet-100" },
+  Neuroprotection: {
+    on: "bg-emerald-200 text-emerald-900 ring-emerald-400 dark:bg-emerald-500/30 dark:text-emerald-50 dark:ring-emerald-400/60",
+    off: "hover:bg-emerald-50 hover:text-emerald-800 hover:ring-emerald-300 dark:hover:bg-emerald-500/15 dark:hover:text-emerald-100" },
+  Fatigue: {
+    on: "bg-amber-200 text-amber-900 ring-amber-400 dark:bg-amber-500/30 dark:text-amber-50 dark:ring-amber-400/60",
+    off: "hover:bg-amber-50 hover:text-amber-800 hover:ring-amber-300 dark:hover:bg-amber-500/15 dark:hover:text-amber-100" },
+  Cognition: {
+    on: "bg-sky-200 text-sky-900 ring-sky-400 dark:bg-sky-500/30 dark:text-sky-50 dark:ring-sky-400/60",
+    off: "hover:bg-sky-50 hover:text-sky-800 hover:ring-sky-300 dark:hover:bg-sky-500/15 dark:hover:text-sky-100" },
+  "Nerve Pain": {
+    on: "bg-rose-200 text-rose-900 ring-rose-400 dark:bg-rose-500/30 dark:text-rose-50 dark:ring-rose-400/60",
+    off: "hover:bg-rose-50 hover:text-rose-800 hover:ring-rose-300 dark:hover:bg-rose-500/15 dark:hover:text-rose-100" },
+  Spasticity: {
+    on: "bg-teal-200 text-teal-900 ring-teal-400 dark:bg-teal-500/30 dark:text-teal-50 dark:ring-teal-400/60",
+    off: "hover:bg-teal-50 hover:text-teal-800 hover:ring-teal-300 dark:hover:bg-teal-500/15 dark:hover:text-teal-100" },
+};
+const pickTone = d => DOMAIN_PICK[(d.domains || [])[0]] || DOMAIN_PICK.Neuroprotection;
+
 /* ============================================================
    SEEDED CATALOG
    NOTE: every record is an educational summary of *published*
@@ -1795,11 +1819,13 @@ function CompareView({ drugs, compare, toggleCompare, onOpen }) {
         <div className="flex flex-wrap gap-1.5">
           {drugs.map(d => {
             const on = compare.includes(d.id);
+            const tone = pickTone(d);
             return (
               <button key={d.id} onClick={() => toggleCompare(d.id)} disabled={!on && compare.length >= 4}
-                className={"rounded-full px-2.5 py-1 text-[11px] font-medium ring-1 ring-inset transition disabled:opacity-35 " + (on
-                  ? "bg-indigo-600 text-white ring-indigo-600"
-                  : "bg-white text-slate-600 ring-slate-300 hover:bg-slate-50 dark:bg-slate-800 dark:text-slate-300 dark:ring-slate-700")}>
+                title={on ? "Remove from the comparison" : (d.domains || []).join(", ")}
+                className={"rounded-full px-2.5 py-1 text-[11px] font-semibold ring-1 ring-inset transition disabled:opacity-35 " + (on
+                  ? tone.on
+                  : "bg-white text-slate-600 ring-slate-300 dark:bg-slate-800 dark:text-slate-300 dark:ring-slate-700 " + tone.off)}>
                 {on && <Icon name="check" size={10} className="mr-1" />}{d.generic.split(" ")[0]}
               </button>
             );
