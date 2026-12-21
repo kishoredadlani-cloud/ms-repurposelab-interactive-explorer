@@ -2109,7 +2109,7 @@ const QUESTION_BANK = [
   { icon: "banknote", q: "Access and coverage", text: "Would this be covered by my provincial or private plan off-label, and if not, what would it cost me?" },
 ];
 
-function BriefView({ drugs, shortlist, toggleShortlist, symptoms, setSymptoms, notes, patient, setPatient, scores }) {
+function BriefView({ drugs, shortlist, toggleShortlist, symptoms, setSymptoms, notes, patient, setPatient, scores, onGoExplore }) {
   const items = drugs.filter(d => shortlist.includes(d.id));
   const [picked, setPicked] = useStored("briefQuestions", QUESTION_BANK.map(q => q.q));
   const toggleQ = q => setPicked(p => p.includes(q) ? p.filter(x => x !== q) : [...p, q]);
@@ -2193,20 +2193,36 @@ function BriefView({ drugs, shortlist, toggleShortlist, symptoms, setSymptoms, n
         </Card>
 
         <div className="space-y-2">
-          <Button variant="primary" size="lg" className="w-full" disabled={items.length === 0} onClick={doPrint}>
-            <Icon name="printer" size={15} />Print / save the brief as PDF
-          </Button>
-          <Button size="lg" className="w-full" disabled={items.length === 0} onClick={doCopy}>
-            <Icon name={copied ? "check" : "copy"} size={15} />{copied ? "Brief copied to clipboard" : "Copy the brief as text"}
-          </Button>
+          {items.length === 0 && (
+            <div className="rounded-lg border border-slate-300 bg-slate-100 p-3 dark:border-slate-700 dark:bg-slate-800/70">
+              <p className="flex items-start gap-1.5 text-[12px] font-bold text-slate-700 dark:text-slate-200">
+                <Icon name="info" size={13} className="mt-0.5 shrink-0" />Nothing on your discussion list yet
+              </p>
+              <p className="mt-1 text-[11px] leading-relaxed text-slate-600 dark:text-slate-400">
+                That is why the two buttons below are greyed out — there is no brief to print or copy until you choose
+                at least one medicine. Add one with the bookmark icon in the corner of any card in the Explorer, then
+                come back here.
+              </p>
+              <Button size="sm" className="mt-2" onClick={onGoExplore}>
+                <Icon name="layout-grid" size={12} />Go to the Explorer
+              </Button>
+            </div>
+          )}
+          <span className="block" title={items.length === 0 ? "Disabled — add at least one medicine to your discussion list first" : "Open the print dialog"}>
+            <Button variant="primary" size="lg" className="w-full" disabled={items.length === 0} onClick={doPrint}>
+              <Icon name="printer" size={15} />Print / save the brief as PDF
+            </Button>
+          </span>
+          <span className="block" title={items.length === 0 ? "Disabled — add at least one medicine to your discussion list first" : "Copy the whole brief to the clipboard"}>
+            <Button size="lg" className="w-full" disabled={items.length === 0} onClick={doCopy}>
+              <Icon name={copied ? "check" : "copy"} size={15} />{copied ? "Brief copied to clipboard" : "Copy the brief as text"}
+            </Button>
+          </span>
           {printBlocked && (
             <p className="rounded-lg bg-amber-50 p-2 text-[11px] leading-relaxed text-amber-900 ring-1 ring-amber-200 dark:bg-amber-500/10 dark:text-amber-200 dark:ring-amber-500/30">
               This viewer blocks the print dialog. Use <span className="font-semibold">Copy the brief as text</span> and paste it
               into a document, or open the page in its own browser tab to print.
             </p>
-          )}
-          {items.length === 0 && (
-            <p className="text-center text-xs text-slate-500">Add at least one medicine to your discussion list from the Explorer first.</p>
           )}
         </div>
       </div>
@@ -2474,7 +2490,7 @@ function App() {
         {tab === "brief" && (
           <BriefView drugs={CATALOG} shortlist={shortlist} toggleShortlist={toggleShortlist}
             symptoms={symptoms} setSymptoms={setSymptoms} notes={notes}
-            patient={patient} setPatient={setPatient} scores={scores} />
+            patient={patient} setPatient={setPatient} scores={scores} onGoExplore={() => setTab("explorer")} />
         )}
       </main>
 
